@@ -31,11 +31,26 @@ class Provider {
     // ---------------------------------------------------------------- search
     async search(opts) {
         // the site searches /search/story/<words joined by underscores>
-        const q = String(opts.query || "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "")
-        if (!q) return []
+        const words = String(opts.query || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter((w) => w)
+        if (!words.length) return []
+        // try the whole title first, then shorter beginnings of it (long light-novel style titles often fail)
+        const tries = []
+        const add = (n) => { const q = words.slice(0, n).join("_"); if (q && tries.indexOf(q) < 0) tries.push(q) }
+        add(words.length); add(5); add(3); add(2); add(1)
+        for (const q of tries) {
+            const out = await this.searchOne(q)
+            if (out.length) return out
+        }
+        return []
+    }
+
+    async searchOne(q) {
         try {
             const res = await fetch(this.api + "/search/story/" + q, { headers: this.headers() })
-            if (!res.ok) return []
+            if (!res.ok) {
+                console.log("MangaKakalot: search '" + q + "' HTTP " + res.status)
+                return []
+            }
             const doc = LoadDoc(await res.text())
             const out = []
             const seen = {}
@@ -56,6 +71,7 @@ class Provider {
             return out
         }
         catch (e) {
+            console.log("MangaKakalot: search '" + q + "' error " + String(e && e.message ? e.message : e))
             return []
         }
     }
