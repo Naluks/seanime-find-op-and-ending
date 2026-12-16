@@ -26,6 +26,7 @@ Adds [mangakakalot.gg](https://www.mangakakalot.gg) as a manga source in [Seanim
 
 ## Changelog
 
+- **1.0.3** - Search sends at most 2 requests per title and stops at once if the site answers 403 or 429, so it no longer triggers the site's bot protection by sending many requests in a row.
 - **1.0.2** - Search now retries with shorter beginnings of the title when the full title finds nothing (fixes "No search results found" for long titles such as Arifureta), and logs search failures.
 - **1.0.1** - Fixed "No chapters found": chapters now come from the site's paginated chapter API (all pages), with the series page as a fallback. If both fail, the error now says which request failed.
 - **1.0.0** - First version: search, chapters and pages.

@@ -36,9 +36,10 @@ class Provider {
         // try the whole title first, then shorter beginnings of it (long light-novel style titles often fail)
         const tries = []
         const add = (n) => { const q = words.slice(0, n).join("_"); if (q && tries.indexOf(q) < 0) tries.push(q) }
-        add(words.length); add(5); add(3); add(2); add(1)
+        add(words.length); add(3)
         for (const q of tries) {
             const out = await this.searchOne(q)
+            if (out === null) return [] // blocked or rate limited: do not hammer the site with more requests
             if (out.length) return out
         }
         return []
@@ -49,7 +50,7 @@ class Provider {
             const res = await fetch(this.api + "/search/story/" + q, { headers: this.headers() })
             if (!res.ok) {
                 console.log("MangaKakalot: search '" + q + "' HTTP " + res.status)
-                return []
+                return (res.status === 403 || res.status === 429) ? null : []
             }
             const doc = LoadDoc(await res.text())
             const out = []
