@@ -26,6 +26,7 @@ Adds [mangakakalot.gg](https://www.mangakakalot.gg) as a manga source in [Seanim
 
 ## Changelog
 
+- **1.0.1** - Fixed "No chapters found": chapters now come from the site's paginated chapter API (all pages), with the series page as a fallback. If both fail, the error now says which request failed.
 - **1.0.0** - First version: search, chapters and pages.
 
 ## More plugins by Naluks

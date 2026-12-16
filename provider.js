@@ -63,23 +63,46 @@ class Provider {
     // ---------------------------------------------------------------- chapters
     async findChapters(mangaId) {
         const slug = String(mangaId)
+        const notes = []
         let rows = []
-        try {
-            const res = await fetch(this.api + "/manga/" + slug, { headers: this.headers() })
-            if (res.ok) rows = this.chaptersFromPage(LoadDoc(await res.text()), slug)
-        }
-        catch (e) {}
 
-        // the chapter list is filled in by the site's own script from this endpoint
-        if (!rows.length) {
-            try {
-                const res = await fetch(this.api + "/api/manga/" + slug + "/chapters", {
+        // The site's own chapter endpoint: {"data":{"chapters":[...],"pagination":{"total","limit","offset","has_more"}}}
+        try {
+            let offset = 0
+            for (let page = 0; page < 40; page++) {
+                const res = await fetch(this.api + "/api/manga/" + slug + "/chapters?offset=" + offset, {
                     headers: Object.assign({ "Accept": "application/json" }, this.headers(this.api + "/manga/" + slug)),
                 })
-                if (res.ok) rows = this.chaptersFromApi(await res.json())
+                if (!res.ok) {
+                    notes.push("chapter list HTTP " + res.status)
+                    break
+                }
+                const json = await res.json()
+                const got = this.chaptersFromApi(json)
+                const before = rows.length
+                got.forEach((r) => { if (!rows.some((x) => x.slug === r.slug)) rows.push(r) })
+                const pg = (json && json.data && json.data.pagination) || (json && json.pagination) || null
+                if (!pg || !pg.has_more || rows.length === before) break
+                offset += Number(pg.limit) || got.length || 50
             }
-            catch (e) {}
         }
+        catch (e) {
+            notes.push("chapter list error: " + String(e && e.message ? e.message : e))
+        }
+
+        // fall back to the chapter list written into the series page
+        if (!rows.length) {
+            try {
+                const res = await fetch(this.api + "/manga/" + slug, { headers: this.headers() })
+                if (res.ok) rows = this.chaptersFromPage(LoadDoc(await res.text()), slug)
+                else notes.push("series page HTTP " + res.status)
+            }
+            catch (e) {
+                notes.push("series page error: " + String(e && e.message ? e.message : e))
+            }
+        }
+
+        if (!rows.length) throw new Error("MangaKakalot: no chapters found for '" + slug + "'" + (notes.length ? " (" + notes.join("; ") + ")" : ""))
 
         const byId = {}
         rows.forEach((r) => { if (!byId[r.slug]) byId[r.slug] = r })
@@ -143,8 +166,9 @@ class Provider {
             if (!slug && name) slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
             if (!slug) return
             if (!name) name = slug.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase())
-            const num = this.chapterNumber(slug.replace(/^chapter-/, "chapter ")) 
-            const n = isNaN(num) ? this.chapterNumber(name) : num
+            const given = parseFloat(pick(o, ["chapter_num", "chapterNum", "number", "num"]))
+            const num = this.chapterNumber(slug.replace(/^chapter-/, "chapter "))
+            const n = !isNaN(given) ? given : (isNaN(num) ? this.chapterNumber(name) : num)
             rows.push({ slug: slug, title: name, number: isNaN(n) ? rows.length : n, updatedAt: String(pick(o, ["updated_at", "updatedAt", "created_at", "time", "date"]) || "") })
         })
         return rows
