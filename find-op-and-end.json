@@ -1,0 +1,33 @@
+{
+    "id": "find-op-and-end",
+    "name": "Find OP and END",
+    "version": "1.0.0",
+    "manifestURI": "https://raw.githubusercontent.com/Naluks/seanime-find-op-and-ending/main/find-op-and-end.json",
+    "language": "javascript",
+    "type": "plugin",
+    "description": "Fills in missing opening and ending skip times from AniSkip, and lists every opening and ending of an anime (OP 1, OP 2, ED 1...) with song, artist and a YouTube link.",
+    "author": "Naluks",
+    "icon": "https://raw.githubusercontent.com/Naluks/seanime-find-op-and-ending/main/icon.png",
+    "website": "https://github.com/Naluks/seanime-find-op-and-ending",
+    "readme": "https://raw.githubusercontent.com/Naluks/seanime-find-op-and-ending/main/README.md",
+    "notes": "Songs come from MyAnimeList through the Jikan API, skip times from AniSkip. Anime without a MyAnimeList id on AniList can't be looked up.",
+    "lang": "multi",
+    "payloadURI": "https://raw.githubusercontent.com/Naluks/seanime-find-op-and-ending/main/code.js",
+    "plugin": {
+        "version": "1",
+        "permissions": {
+            "scopes": [
+                "playback",
+                "storage"
+            ],
+            "allow": {
+                "networkAccess": {
+                    "allowedDomains": [
+                        "api.aniskip.com",
+                        "api.jikan.moe"
+                    ]
+                }
+            }
+        }
+    }
+}

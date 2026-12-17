@@ -1,36 +1,29 @@
-# MangaKakalot - manga source for Seanime
+# Find OP and END
 
-Adds [mangakakalot.gg](https://www.mangakakalot.gg) as a manga source in [Seanime](https://seanime.app). It searches the site, lists the chapters of a series and loads the chapter images.
+A Seanime plugin about openings and endings.
 
 ## Features
-
-- Search by title (Seanime searches with the English and Romaji titles and picks the best match).
-- Full chapter list, sorted from the first chapter, with upload dates when the site gives them.
-- Chapter images are loaded from the site's reader (MangaGoku, the sister site that hosts the chapters) with the right referer so they are not blocked.
+- **Skip times.** When you play an episode and Seanime has no opening or ending to skip, the plugin looks the times up on AniSkip and gives them to the player, so the skip button appears. Chapters already in the file are kept.
+- **OP / ED list.** A tray (and an **OP / ED** button on every anime page) lists all openings and endings of the anime, always labelled OP 1, OP 2, ED 1, ED 2... Each one shows the song, the artist, the episodes it is used in, and a **YouTube** link that searches for it. The one used in the episode you are watching is highlighted in green, and the AniSkip times for that episode are shown above the list.
 
 ## Requirements
+- Seanime 3.x with plugins enabled.
+- The anime must have a MyAnimeList id on AniList (most do).
 
-- Seanime with extension support. No permissions or settings are needed.
+## Permissions
+- **Playback**: to see which episode is playing and to set the skip times.
+- **Storage**: to remember the song lists for a week, so they load instantly.
+- **Network**: `api.aniskip.com` (skip times) and `api.jikan.moe` (songs from MyAnimeList). Nothing else.
 
 ## Install
+In Seanime open **Extensions**, choose **Add extension** and paste:
 
-1. In Seanime open **Extensions**, then **Add extension**.
-2. Paste the manifest URL: `https://raw.githubusercontent.com/Naluks/seanime-mangakakalot/main/mangakakalot.json`
-3. Install it, then open any manga and choose **MangaKakalot** as the source.
+`https://raw.githubusercontent.com/Naluks/seanime-find-op-and-ending/main/find-op-and-end.json`
 
-## Good to know
-
-- The site is behind Cloudflare. If it ever shows a challenge page to Seanime, search and chapters will come back empty. Nothing in this extension can get around that.
-- The chapters of a series are read from the series page; if the page has no list, the extension asks the site's chapter endpoint instead.
-- The extension only reads from the site. It never changes anything.
+Then grant the permissions and reload with Ctrl+R.
 
 ## Changelog
-
-- **1.0.3** - Search sends at most 2 requests per title and stops at once if the site answers 403 or 429, so it no longer triggers the site's bot protection by sending many requests in a row.
-- **1.0.2** - Search now retries with shorter beginnings of the title when the full title finds nothing (fixes "No search results found" for long titles such as Arifureta), and logs search failures.
-- **1.0.1** - Fixed "No chapters found": chapters now come from the site's paginated chapter API (all pages), with the series page as a fallback. If both fail, the error now says which request failed.
-- **1.0.0** - First version: search, chapters and pages.
+- **1.0.0** - First version: AniSkip skip times when missing, and the OP / ED list with songs and YouTube links.
 
 ## More plugins by Naluks
-
-See [github.com/Naluks](https://github.com/Naluks?tab=repositories).
+See https://github.com/Naluks
