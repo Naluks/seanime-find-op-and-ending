@@ -15,7 +15,7 @@ A Seanime plugin about openings and endings.
 - **Playback**: to see which episode is playing and to set the skip times.
 - **Storage**: to remember the song lists for a week and your settings.
 - **AniList**: to read the MyAnimeList id of the anime page you are on.
-- **Network**: `api.aniskip.com` (skip times), `api.jikan.moe` (songs from MyAnimeList) and `api.animethemes.moe` (backup for the songs). Nothing else.
+- **Network**: `api.aniskip.com` (skip times), `api.jikan.moe` (songs from MyAnimeList) and `api.animethemes.moe` and `myanimelist.net` (backups for the songs). Nothing else.
 - **Unsafe: page script.** A small script runs on the page so the button and its menu react on the first click, like Sequel Alert's.
 
 ## Install
@@ -26,6 +26,7 @@ In Seanime open **Extensions**, choose **Add extension** and paste:
 Then grant the permissions and reload with Ctrl+R.
 
 ## Changelog
+- **1.3.1** - Songs also come from the MyAnimeList page itself when Jikan and AnimeThemes can't be reached, and the first source that answers with songs wins instead of waiting for all of them.
 - **1.3.0** - The menu no longer has options (they are only in the tray). Songs: Jikan and AnimeThemes are asked at the same time, and when the plugin's own connection fails the page makes the request itself, which fixes "took too long" errors on connections where the plugin is blocked.
 - **1.2.0** - The OP / ED button now looks and works like Sequel Alert's (a menu on the anime page) and can be hidden. Songs now fall back to AnimeThemes when Jikan fails, requests try a plain connection first and end with an error instead of loading forever, and the skip-time lookup no longer waits forever for the player.
 - **1.1.0** - New icon. The tray now has two switches: show the OP / ED button on anime pages, and fill in missing skip times. Requests that never answer now end with an error message instead of "Loading..." forever. The tray says when AniSkip has no skip times for the episode.

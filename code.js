@@ -169,6 +169,69 @@ function init() {
             })
             return out
         }
+        // The MyAnimeList page itself (the third way, when Jikan and AnimeThemes can't be reached)
+        const decode = (t) => clean(t).replace(/&quot;/g, "\"").replace(/&#0?39;|&apos;/g, "'").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+            .replace(/&#(\d+);/g, (m, n) => String.fromCharCode(Number(n))).replace(/&#x([0-9a-f]+);/ig, (m, n) => String.fromCharCode(parseInt(n, 16)))
+        function parseMalPage(html) {
+            const out = { op: [], ed: [] }
+            const chunks = clean(html).split("theme-songs")
+            for (let i = 1; i < chunks.length; i++) {
+                const chunk = chunks[i]
+                const head = chunk.slice(0, 160).toLowerCase()
+                const kind = head.indexOf("ending") > -1 ? "ed" : head.indexOf("openi") > -1 || head.indexOf("opnen") > -1 ? "op" : ""
+                if (!kind) continue
+                const start = chunk.search(/<table/i)
+                if (start < 0) continue
+                const end = chunk.indexOf("</table>")
+                const block = end > start ? chunk.slice(start, end) : chunk.slice(start, start + 6000)
+                const rows = block.split(/<\/tr>/i)
+                rows.forEach((row) => {
+                    const cell = row.split(/<td/i)[1] // the first cell holds the song, the others hold buttons
+                    if (!cell) return
+                    const text = decode(cell.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<[^>]*>/g, " ").replace(/^[^>]*>/, "")).replace(/\s+/g, " ").trim()
+                    const m = text.match(/(?:#?\d+\s*:\s*)?".+"/)
+                    if (!m) return
+                    const line = text.slice(text.indexOf(m[0]))
+                    out[kind].push(parseTheme(line, out[kind].length, kind))
+                })
+            }
+            return out
+        }
+        async function fromMalPage(malId) {
+            let last = null
+            for (const plain of [false, true]) {
+                try {
+                    const res = await timed(ctx.fetch("https://myanimelist.net/anime/" + malId, { noCloudflareBypass: plain, timeout: 10 }), 11000, "MyAnimeList")
+                    if (!res.ok) { last = new Error("MyAnimeList HTTP " + res.status); continue }
+                    return parseMalPage(res.text())
+                }
+                catch (e) { last = e }
+            }
+            throw last || new Error("MyAnimeList failed")
+        }
+        // the first source that answers with songs wins; if none does, the problems of all of them are reported
+        function firstUseful(tasks) {
+            return new Promise((resolve, reject) => {
+                let left = tasks.length
+                let done = false
+                let empty = null
+                const problems = []
+                tasks.forEach((task) => {
+                    task.then((v) => {
+                        if (done) return
+                        if (v && (v.op.length || v.ed.length)) { done = true; resolve(v); return }
+                        empty = empty || v
+                    }, (e) => { problems.push(clean(e && e.message)) }).then(() => {
+                        left--
+                        if (!done && left === 0) {
+                            done = true
+                            if (empty) resolve(empty)
+                            else reject(new Error(problems.filter((x) => x).join(" | ") || "no answer"))
+                        }
+                    })
+                })
+            })
+        }
         const themeCache = {}
         async function themes(malId) {
             if (themeCache[malId]) return themeCache[malId]
@@ -177,17 +240,7 @@ function init() {
                 themeCache[malId] = saved.data
                 return saved.data
             }
-            const asked = await Promise.all([
-                fromJikan(malId).then((v) => ({ v: v }), (e) => ({ e: e })),
-                fromAnimeThemes(malId).then((v) => ({ v: v }), (e) => ({ e: e })),
-            ])
-            const full = asked.filter((x) => x.v && (x.v.op.length || x.v.ed.length))
-            let data = full.length ? full[0].v : null
-            if (!data) {
-                const any = asked.filter((x) => x.v)
-                if (any.length) data = any[0].v
-            }
-            if (!data) throw new Error(asked.map((x) => clean(x.e && x.e.message)).filter((x) => x).join("; ") || "no answer")
+            const data = await firstUseful([fromJikan(malId), fromAnimeThemes(malId), fromMalPage(malId)])
             if (data.op.length || data.ed.length) {
                 themeCache[malId] = data
                 writeStore("themes2-" + malId, { at: Date.now(), data: data })
