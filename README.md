@@ -29,6 +29,7 @@ In Seanime open **Extensions**, choose **Add extension** and paste:
 Then grant the permissions and reload with Ctrl+R.
 
 ## Changelog
+- **2.0.1** - Fixed the Songs database sidebar icon showing as text.
 - **2.0.0** - New Songs database page (songs and per-episode skip times saved locally with "contributed by", used as the last fallback for skip times). More song sources (AnimeThemes by AniList id and by title, alternative titles). Video links also use Piped, and the menu shows why a link could not be found. New permission scope: Database (username only). Reload and grant the permissions again.
 - **1.5.0** - Much faster song lists: plain and browser-like connections are tried at the same time, the first source that answers wins, and anitousen only starts a few seconds later. Each song now opens a video of the song (AnimeThemes video, or the first YouTube result that looks like the song, skipping full episodes) instead of a search page.
 - **1.4.0** - Skip times: Open Anime Timestamps is used when AniSkip has none (its opening end is assumed to be 90 seconds after it starts, because the data has no end time). Songs: anitousen.com is the last backup, found by searching the anime's title.
