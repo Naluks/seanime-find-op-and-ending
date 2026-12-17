@@ -29,6 +29,10 @@ function init() {
             const t = (media && media.title) || {}
             return clean(t.english || t.romaji || t.userPreferred || t.native || "This anime")
         }
+        const namesOf = (media) => {
+            const t = (media && media.title) || {}
+            return [t.english, t.romaji, t.userPreferred].map(clean).filter((x, i, a) => x && a.indexOf(x) === i)
+        }
         const readStore = (key, fallback) => {
             try {
                 const v = $storage.get(key)
@@ -232,15 +236,88 @@ function init() {
                 })
             })
         }
+        // anitousen.com: a page per anime with "Opening 1 / Ending 1", "Artist:" and "Song:" lines. It is found by searching its title.
+        const ANITOUSEN = "https://anitousen.com"
+        const words = (t) => clean(t).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter((w) => w)
+        function parseAnitousen(html) {
+            const text = decode(clean(html).replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, "").replace(/<\/(p|div|li|h\d|tr)>|<br\s*\/?>/gi, "\n").replace(/<[^>]*>/g, " "))
+            const out = { op: [], ed: [] }
+            let kind = ""
+            let artist = ""
+            let song = ""
+            const flush = () => {
+                if (kind && song) out[kind].push({ label: (kind === "op" ? "OP " : "ED ") + (out[kind].length + 1), title: song, artist: artist, ranges: [] })
+                song = ""
+                artist = ""
+            }
+            text.split("\n").forEach((raw) => {
+                const line = raw.replace(/\s+/g, " ").trim()
+                if (!line) return
+                const head = line.match(/(Opening|Ending)\s*(\d+)\s*$/i)
+                if (head) { flush(); kind = head[1].toLowerCase() === "opening" ? "op" : "ed"; return }
+                if (!kind) return
+                const a = line.match(/^Artist\s*:\s*(.*?)(?:\s+Song\s*:\s*(.*))?$/i)
+                if (a) { artist = clean(a[1]).trim(); if (a[2]) { song = clean(a[2]).trim(); flush() } return }
+                const g = line.match(/^Song\s*:\s*(.*)$/i)
+                if (g) { song = clean(g[1]).trim(); flush() }
+            })
+            flush()
+            return out
+        }
+        async function anitousenGet(url, what) {
+            let last = null
+            for (const plain of [false, true]) {
+                try {
+                    const res = await timed(ctx.fetch(url, { noCloudflareBypass: plain, timeout: 10 }), 11000, what)
+                    if (!res.ok) { last = new Error(what + " HTTP " + res.status); continue }
+                    return res.text()
+                }
+                catch (e) { last = e }
+            }
+            throw last || new Error(what + " failed")
+        }
+        async function fromAnitousen(names) {
+            const tried = []
+            for (const name of (names || []).slice(0, 2)) {
+                const wanted = words(name)
+                if (!wanted.length) continue
+                const html = await anitousenGet(ANITOUSEN + "/index.php?do=search&subaction=search&story=" + encodeURIComponent(name), "anitousen")
+                const seen = {}
+                let best = null
+                const re = /href="(https?:\/\/anitousen\.com\/\d+-[^"#?]+\.html)"/gi
+                let m
+                while ((m = re.exec(html))) {
+                    if (seen[m[1]]) continue
+                    seen[m[1]] = true
+                    const slug = words(m[1].replace(/^.*\/\d+-/, "").replace(/\.html$/, ""))
+                    const joined = slug.join("")
+                    const hit = joined.indexOf(wanted.join("")) > -1 ? 1 : wanted.filter((w) => slug.indexOf(w) > -1).length / wanted.length
+                    if (!best || hit > best.hit) best = { url: m[1], hit: hit }
+                }
+                tried.push(name)
+                if (best && best.hit >= 0.6) {
+                    const found = parseAnitousen(await anitousenGet(best.url, "anitousen"))
+                    if (found.op.length || found.ed.length) return found
+                }
+            }
+            throw new Error("anitousen has no page for " + (tried.join(" / ") || "this anime"))
+        }
         const themeCache = {}
-        async function themes(malId) {
+        async function themes(malId, names) {
             if (themeCache[malId]) return themeCache[malId]
             const saved = readStore("themes2-" + malId, null)
             if (saved && saved.at && Date.now() - saved.at < 7 * 24 * 3600 * 1000) {
                 themeCache[malId] = saved.data
                 return saved.data
             }
-            const data = await firstUseful([fromJikan(malId), fromAnimeThemes(malId), fromMalPage(malId)])
+            let data = null
+            let firstProblem = ""
+            try { data = await firstUseful([fromJikan(malId), fromAnimeThemes(malId), fromMalPage(malId)]) }
+            catch (e) { firstProblem = clean(e && e.message) }
+            if (!data || (!data.op.length && !data.ed.length)) {
+                try { data = await fromAnitousen(names) }
+                catch (e) { if (!data) throw new Error(firstProblem + (firstProblem ? " | " : "") + clean(e && e.message)) }
+            }
             if (data.op.length || data.ed.length) {
                 themeCache[malId] = data
                 writeStore("themes2-" + malId, { at: Date.now(), data: data })
@@ -281,11 +358,12 @@ function init() {
             if (media) {
                 s.malId = Number(media.idMal) || s.malId
                 s.title = titleOf(media)
+                s.names = namesOf(media)
             }
             if (episode) s.episode = Number(episode) || 0
             if (!s.malId) {
                 const m = mediaFor(id)
-                if (m) { s.malId = Number(m.idMal) || 0; s.title = titleOf(m) }
+                if (m) { s.malId = Number(m.idMal) || 0; s.title = titleOf(m); s.names = namesOf(m) }
             }
             if (!s.malId) { s.status = "nomal"; return s }
             if (s.status === "nomal") s.status = "loading"
@@ -297,7 +375,7 @@ function init() {
             s.started = Date.now()
             s.status = "loading"
             try {
-                const data = await themes(s.malId)
+                const data = await themes(s.malId, s.names || [s.title])
                 s.data = data
                 s.status = "ready"
                 s.error = ""
@@ -313,6 +391,70 @@ function init() {
             s.started = 0
             bump()
             scheduleBar(0, true)
+        }
+
+        // ------------------------------------------------------------ Open Anime Timestamps (backup for AniSkip)
+        // One big JSON file on GitHub keyed by AniDB id. Only the entries of the anime asked for are kept (for a week).
+        const OAT = "https://raw.githubusercontent.com/jonbarrow/open-anime-timestamps/master/timestamps.json"
+        let oatLoading = null
+        async function oatText() {
+            const res = await timed(ctx.fetch(OAT, { noCloudflareBypass: true, timeout: 40 }), 45000, "Open Anime Timestamps")
+            if (!res.ok) throw new Error("Open Anime Timestamps HTTP " + res.status)
+            return res.text()
+        }
+        async function oatEntries(anidb) {
+            const key = "oat-" + anidb
+            const saved = readStore(key, null)
+            if (saved && saved.at && Date.now() - saved.at < 7 * 24 * 3600 * 1000) return saved.list
+            if (!oatLoading) oatLoading = oatText().then((t) => { oatLoading = null; return t }, (e) => { oatLoading = null; throw e })
+            const text = await oatLoading
+            let list = []
+            for (const head of ['"' + anidb + '":[', '"' + anidb + '": [']) {
+                const at = text.indexOf(head)
+                if (at < 0) continue
+                const from = at + head.length - 1
+                let depth = 0
+                let i = from
+                for (; i < text.length; i++) {
+                    const c = text.charAt(i)
+                    if (c === "[") depth++
+                    else if (c === "]") { depth--; if (depth === 0) { i++; break } }
+                }
+                try { list = JSON.parse(text.slice(from, i)) } catch (e) { list = [] }
+                break
+            }
+            writeStore(key, { at: Date.now(), list: list })
+            return list
+        }
+        const OAT_RANK = { open_anime_timestamps: 0, anime_skip: 1, bettervrv: 2 }
+        async function anidbOf(mediaId) {
+            try {
+                const m = await soft(ctx.anime.getAnimeMetadata("anilist", mediaId), 6000)
+                return (m && m !== TIMEOUT && m.mappings && Number(m.mappings.anidbId)) || 0
+            }
+            catch (e) { return 0 }
+        }
+        // returns { op, ed } as skip intervals (either can be null)
+        async function oatTimes(mediaId, epNum, duration) {
+            const out = { op: null, ed: null }
+            const anidb = await anidbOf(mediaId)
+            if (!anidb) return out
+            const list = (await oatEntries(anidb)).filter((x) => Number(x.episode_number) === epNum)
+                .sort((a, b) => (OAT_RANK[a.source] === undefined ? 9 : OAT_RANK[a.source]) - (OAT_RANK[b.source] === undefined ? 9 : OAT_RANK[b.source]))
+            const pick = (field) => { const f = list.find((x) => Number(x[field]) >= 0); return f ? f : null }
+            const o = pick("opening_start")
+            if (o) {
+                const start = Number(o.opening_start)
+                out.op = { startTime: start, endTime: start + 90 }
+            }
+            const e = pick("ending_start")
+            if (e) {
+                const start = Number(e.ending_start)
+                const preview = Number(e.preview_start)
+                const end = preview > start ? preview : (duration > start ? duration : start + 90)
+                out.ed = { startTime: start, endTime: end }
+            }
+            return out
         }
 
         // ------------------------------------------------------------ skip times for the player
@@ -352,13 +494,24 @@ function init() {
             const hasEd = !!have.ed || !!(current && current.ed)
             if (hasOp && hasEd) return
 
-            let found = null
+            let found = { op: [], ed: [] }
             try { found = await aniskip(media.idMal, epNum) }
-            catch (e) { console.log("Find OP and END: AniSkip failed: " + String(e && e.message ? e.message : e)); return }
-            const op = !hasOp && found.op.length ? found.op[0] : null
-            const ed = !hasEd && found.ed.length ? found.ed[0] : null
+            catch (e) { console.log("Find OP and END: AniSkip failed: " + String(e && e.message ? e.message : e)) }
+            let op = !hasOp && found.op.length ? found.op[0] : null
+            let ed = !hasEd && found.ed.length ? found.ed[0] : null
+            let from = "AniSkip"
+            if ((!hasOp && !op) || (!hasEd && !ed)) {
+                // AniSkip has nothing for this episode: try Open Anime Timestamps
+                try {
+                    const dur = Number(info.mkvMetadata && info.mkvMetadata.duration) || 0
+                    const alt = await oatTimes(media.id, Number(ep.aniDBEpisode) || epNum, dur > 60 && dur < 20000 ? dur : 0)
+                    if (!hasOp && !op && alt.op) { op = alt.op; from = "Open Anime Timestamps" }
+                    if (!hasEd && !ed && alt.ed) { ed = alt.ed; from = from === "AniSkip" && found.op.length ? "AniSkip and Open Anime Timestamps" : "Open Anime Timestamps" }
+                }
+                catch (e) { console.log("Find OP and END: Open Anime Timestamps failed: " + String(e && e.message ? e.message : e)) }
+            }
             if (!op && !ed) {
-                try { ctx.videoCore.showMessage("Find OP and END: AniSkip has no skip times for this episode", 3000) } catch (e) {}
+                try { ctx.videoCore.showMessage("Find OP and END: no skip times found for this episode (AniSkip and Open Anime Timestamps)", 3500) } catch (e) {}
                 return
             }
             ctx.videoCore.setSkipData({
@@ -368,7 +521,7 @@ function init() {
             const parts = []
             if (op) parts.push("OP " + mmss(op.startTime) + "-" + mmss(op.endTime))
             if (ed) parts.push("ED " + mmss(ed.startTime) + "-" + mmss(ed.endTime))
-            try { ctx.videoCore.showMessage("Skip times found: " + parts.join(", "), 3000) } catch (e) {}
+            try { ctx.videoCore.showMessage("Skip times found (" + from + "): " + parts.join(", "), 3000) } catch (e) {}
         }
 
         // ------------------------------------------------------------ the button on the anime page
