@@ -3,7 +3,7 @@
 A Seanime plugin about openings and endings.
 
 ## Features
-- **OP / ED button.** An **OP / ED** button on every anime page, in the same style as Sequel Alert's button. Its menu lists all openings and endings of the anime, always labelled OP 1, OP 2, ED 1, ED 2... Each row shows the song, the artist, the episodes it is used in, and a **YouTube** link (click the row) that searches for it. The menu has no settings; those are in the tray.
+- **OP / ED button.** An **OP / ED** button on every anime page, in the same style as Sequel Alert's button. Its menu lists all openings and endings of the anime, always labelled OP 1, OP 2, ED 1, ED 2... Each row shows the song, the artist, the episodes it is used in, and a link (click the row) that opens a video of the song. It is the AnimeThemes video when there is one, otherwise the first YouTube result that looks like the song (full episodes are skipped); until that is found, or when nothing fits, the link searches YouTube instead. The menu has no settings; those are in the tray.
 - **Skip times.** When you play an episode and Seanime has no opening or ending to skip, the plugin looks the times up on AniSkip and, if AniSkip has none, on Open Anime Timestamps (jonbarrow/open-anime-timestamps), and gives them to the player so the skip button appears. Chapters already in the file are kept. Seanime only builds chapter marks from skip times when the file has no chapters of its own.
 - **Tray icon.** The same list, plus the two settings: show the OP / ED button, and fill in missing skip times.
 
@@ -15,7 +15,7 @@ A Seanime plugin about openings and endings.
 - **Playback**: to see which episode is playing and to set the skip times.
 - **Storage**: to remember the song lists for a week and your settings.
 - **AniList**: to read the MyAnimeList id of the anime page you are on.
-- **Network**: `api.aniskip.com` (skip times), `api.jikan.moe` (songs from MyAnimeList) and `api.animethemes.moe`, `myanimelist.net` and `anitousen.com` (backups for the songs) and `raw.githubusercontent.com` (the Open Anime Timestamps file). Nothing else.
+- **Network**: `api.aniskip.com` (skip times), `api.jikan.moe` (songs from MyAnimeList) and `api.animethemes.moe`, `myanimelist.net` and `anitousen.com` (backups for the songs), `www.youtube.com` (to find the video of each song) and `raw.githubusercontent.com` (the Open Anime Timestamps file). Nothing else.
 - **Unsafe: page script.** A small script runs on the page so the button and its menu react on the first click, like Sequel Alert's.
 
 ## Install
@@ -26,6 +26,7 @@ In Seanime open **Extensions**, choose **Add extension** and paste:
 Then grant the permissions and reload with Ctrl+R.
 
 ## Changelog
+- **1.5.0** - Much faster song lists: plain and browser-like connections are tried at the same time, the first source that answers wins, and anitousen only starts a few seconds later. Each song now opens a video of the song (AnimeThemes video, or the first YouTube result that looks like the song, skipping full episodes) instead of a search page.
 - **1.4.0** - Skip times: Open Anime Timestamps is used when AniSkip has none (its opening end is assumed to be 90 seconds after it starts, because the data has no end time). Songs: anitousen.com is the last backup, found by searching the anime's title.
 - **1.3.1** - Songs also come from the MyAnimeList page itself when Jikan and AnimeThemes can't be reached, and the first source that answers with songs wins instead of waiting for all of them.
 - **1.3.0** - The menu no longer has options (they are only in the tray). Songs: Jikan and AnimeThemes are asked at the same time, and when the plugin's own connection fails the page makes the request itself, which fixes "took too long" errors on connections where the plugin is blocked.

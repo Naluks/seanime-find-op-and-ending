@@ -88,20 +88,34 @@ function init() {
             finally { delete pending[id] }
         }
 
-        // GET a JSON document: the plain client first, then the browser-like one, then the page itself.
+        // the first of several attempts that succeeds (all of them started at once)
+        function firstOk(tasks) {
+            return new Promise((resolve, reject) => {
+                let left = tasks.length
+                let last = null
+                tasks.forEach((t) => t.then(resolve, (e) => { last = e; left--; if (left === 0) reject(last) }))
+            })
+        }
+        // plain and browser-like connections are tried at the same time; the page itself is the last resort
         async function getJson(url, what) {
-            let last = null
-            for (const plain of [true, false]) {
-                try {
-                    const res = await timed(ctx.fetch(url, { noCloudflareBypass: plain, timeout: 8, headers: { "Accept": "application/json" } }), 9000, what)
-                    if (res.status === 404) return { missing: true, json: null }
-                    if (!res.ok) { last = new Error(what + " HTTP " + res.status); continue }
-                    return { missing: false, json: res.json() }
-                }
-                catch (e) { last = e }
+            const one = (plain) => timed(ctx.fetch(url, { noCloudflareBypass: plain, timeout: 7, headers: { "Accept": "application/json" } }), 8000, what).then((res) => {
+                if (res.status === 404) return { missing: true, json: null }
+                if (!res.ok) throw new Error(what + " HTTP " + res.status)
+                return { missing: false, json: res.json() }
+            })
+            try { return await firstOk([one(true), one(false)]) }
+            catch (e) {
+                try { return await pageFetch(url, what) }
+                catch (e2) { throw new Error(clean(e && e.message) + " / " + clean(e2 && e2.message)) }
             }
-            try { return await pageFetch(url, what) }
-            catch (e) { throw new Error(clean(last && last.message) + " / " + clean(e && e.message)) }
+        }
+        // the same for a text page
+        async function getText(url, what, headers) {
+            const one = (plain) => timed(ctx.fetch(url, { noCloudflareBypass: plain, timeout: 8, headers: headers || {} }), 9000, what).then((res) => {
+                if (!res.ok) throw new Error(what + " HTTP " + res.status)
+                return res.text()
+            })
+            return firstOk([one(true), one(false)])
         }
 
         // ------------------------------------------------------------ AniSkip
@@ -150,7 +164,7 @@ function init() {
         }
         async function fromAnimeThemes(malId) {
             const q = "filter%5Bhas%5D=resources&filter%5Bsite%5D=MyAnimeList&filter%5Bexternal_id%5D=" + malId
-                + "&include=animethemes.song.artists,animethemes.animethemeentries"
+                + "&include=animethemes.song.artists,animethemes.animethemeentries.videos"
             const r = await getJson(ANIMETHEMES + "?" + q, "AnimeThemes")
             const anime = (r.json && r.json.anime && r.json.anime[0]) || null
             const out = { op: [], ed: [] }
@@ -159,8 +173,13 @@ function init() {
                 const kind = clean(t.type).toLowerCase() === "ed" ? "ed" : clean(t.type).toLowerCase() === "op" ? "op" : ""
                 if (!kind) return
                 const ranges = []
-                ;(t.animethemeentries || []).forEach((e) => parseRange(e.episodes).forEach((x) => ranges.push(x)))
+                let video = ""
+                ;(t.animethemeentries || []).forEach((e) => {
+                    parseRange(e.episodes).forEach((x) => ranges.push(x))
+                    ;(e.videos || []).forEach((v) => { if (!video && v && v.link) video = clean(v.link) })
+                })
                 out[kind].push({
+                    link: video,
                     seq: Number(t.sequence) || 0,
                     title: clean(t.song && t.song.title).trim(),
                     artist: ((t.song && t.song.artists) || []).map((a) => clean(a.name)).filter((x) => x).join(", "),
@@ -202,16 +221,7 @@ function init() {
             return out
         }
         async function fromMalPage(malId) {
-            let last = null
-            for (const plain of [false, true]) {
-                try {
-                    const res = await timed(ctx.fetch("https://myanimelist.net/anime/" + malId, { noCloudflareBypass: plain, timeout: 10 }), 11000, "MyAnimeList")
-                    if (!res.ok) { last = new Error("MyAnimeList HTTP " + res.status); continue }
-                    return parseMalPage(res.text())
-                }
-                catch (e) { last = e }
-            }
-            throw last || new Error("MyAnimeList failed")
+            return parseMalPage(await getText("https://myanimelist.net/anime/" + malId, "MyAnimeList"))
         }
         // the first source that answers with songs wins; if none does, the problems of all of them are reported
         function firstUseful(tasks) {
@@ -264,18 +274,7 @@ function init() {
             flush()
             return out
         }
-        async function anitousenGet(url, what) {
-            let last = null
-            for (const plain of [false, true]) {
-                try {
-                    const res = await timed(ctx.fetch(url, { noCloudflareBypass: plain, timeout: 10 }), 11000, what)
-                    if (!res.ok) { last = new Error(what + " HTTP " + res.status); continue }
-                    return res.text()
-                }
-                catch (e) { last = e }
-            }
-            throw last || new Error(what + " failed")
-        }
+        const anitousenGet = (url, what) => getText(url, what)
         async function fromAnitousen(names) {
             const tried = []
             for (const name of (names || []).slice(0, 2)) {
@@ -302,6 +301,44 @@ function init() {
             }
             throw new Error("anitousen has no page for " + (tried.join(" / ") || "this anime"))
         }
+        // ------------------------------------------------------------ a direct video of each song
+        // AnimeThemes gives a video link itself; otherwise the first YouTube result that looks like the song (not a full episode)
+        const normTitle = (t) => clean(t).replace(/\([^)]*\)/g, " ").replace(/\[[^\]]*\]/g, " ")
+        const cjkOf = (t) => (clean(t).match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+/g) || []).join("")
+        const secs = (t) => clean(t).split(":").map(Number).reduce((a, x) => a * 60 + x, 0)
+        const jsonText = (t) => { try { return JSON.parse('"' + t + '"') } catch (e) { return t } }
+        function pickYoutube(html, theme) {
+            const wantWords = words(normTitle(theme.title))
+            const cjk = cjkOf(theme.title)
+            const artistWords = words(normTitle(theme.artist))
+            let best = null
+            clean(html).split('"videoRenderer":{').slice(1, 20).forEach((chunk) => {
+                const id = (chunk.match(/"videoId":"([\w-]{11})"/) || [])[1]
+                const title = jsonText((chunk.match(/"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"/) || [])[1] || "")
+                const len = (chunk.match(/"lengthText":\{[\s\S]*?"simpleText":"([\d:]+)"/) || [])[1]
+                if (!id || !title || !len) return
+                const d = secs(len)
+                if (d < 45 || d > 420) return // songs are short; full episodes are not
+                if (/(^|[^a-z])(ep|eps|episode|episodes)([^a-z]|$)|full episode|\u7b2c\s*\d+\s*[\u96c6\u8bdd\u8a71]/i.test(title)) return
+                const tw = words(title)
+                let hit = wantWords.length ? wantWords.filter((w) => tw.indexOf(w) > -1).length / wantWords.length : 0
+                if (cjk && title.indexOf(cjk) > -1) hit = Math.max(hit, 1)
+                const ah = artistWords.length ? artistWords.filter((w) => tw.indexOf(w) > -1).length / artistWords.length : 0
+                const score = hit + ah * 0.4
+                if (hit >= 0.5 && (!best || score > best.score)) best = { id: id, score: score }
+            })
+            return best ? "https://www.youtube.com/watch?v=" + best.id : ""
+        }
+        async function youtubeFind(theme, anime) {
+            const key = "yt-" + words(theme.title + " " + theme.artist).join("-").slice(0, 80)
+            const saved = readStore(key, null)
+            if (saved && saved.at && Date.now() - saved.at < 30 * 24 * 3600 * 1000 && saved.url) return saved.url
+            const q = [normTitle(theme.title).trim() || theme.title, normTitle(theme.artist).trim(), anime].filter(Boolean).join(" ")
+            const html = await getText("https://www.youtube.com/results?search_query=" + encodeURIComponent(q) + "&sp=EgIQAQ%3D%3D", "YouTube", { "Accept-Language": "en-US,en;q=0.9", "Cookie": "SOCS=CAI; CONSENT=YES+1" })
+            const url = pickYoutube(html, theme)
+            if (url) writeStore(key, { at: Date.now(), url: url })
+            return url
+        }
         const themeCache = {}
         async function themes(malId, names) {
             if (themeCache[malId]) return themeCache[malId]
@@ -310,14 +347,9 @@ function init() {
                 themeCache[malId] = saved.data
                 return saved.data
             }
-            let data = null
-            let firstProblem = ""
-            try { data = await firstUseful([fromJikan(malId), fromAnimeThemes(malId), fromMalPage(malId)]) }
-            catch (e) { firstProblem = clean(e && e.message) }
-            if (!data || (!data.op.length && !data.ed.length)) {
-                try { data = await fromAnitousen(names) }
-                catch (e) { if (!data) throw new Error(firstProblem + (firstProblem ? " | " : "") + clean(e && e.message)) }
-            }
+            // anitousen is the last backup: it starts a few seconds later, so it only runs when the others are slow or have nothing
+            const late = new Promise((resolve) => ctx.setTimeout(resolve, 3000)).then(() => fromAnitousen(names))
+            const data = await firstUseful([fromJikan(malId), fromAnimeThemes(malId), fromMalPage(malId), late])
             if (data.op.length || data.ed.length) {
                 themeCache[malId] = data
                 writeStore("themes2-" + malId, { at: Date.now(), data: data })
@@ -391,6 +423,22 @@ function init() {
             s.started = 0
             bump()
             scheduleBar(0, true)
+            if (s.data) resolveLinks(s)
+        }
+        let linkRunning = false
+        async function resolveLinks(s) {
+            if (linkRunning) return
+            linkRunning = true
+            try {
+                const all = [].concat(s.data.op, s.data.ed)
+                for (const t of all) {
+                    if (t.link || t.tried) continue
+                    t.tried = true
+                    try { t.link = await youtubeFind(t, s.title) } catch (e) { console.log("Find OP and END: no video for " + t.title + ": " + clean(e && e.message)) }
+                    if (t.link) { bump(); scheduleBar(0, true) }
+                }
+            }
+            finally { linkRunning = false }
         }
 
         // ------------------------------------------------------------ Open Anime Timestamps (backup for AniSkip)
@@ -560,8 +608,8 @@ function init() {
                 const rows = []
                 const one = (t) => {
                     const sub = [t.artist, (t.ranges && t.ranges.length) ? "eps " + t.ranges.map((r) => r[0] === r[1] ? r[0] : r[0] + "-" + r[1]).join(", ") : ""].filter((x) => x).join(" | ")
-                    return "<div class=\"fop-row" + (inRanges(t, ep) ? " fop-now" : "") + "\" data-fop-act=\"yt\" data-fop-arg=\"" + esc(yt(t, s.title)) + "\" title=\"Search it on YouTube\"><div><div class=\"fop-t\">" + esc(t.title || "Unknown title") + "</div>"
-                        + (sub ? "<div class=\"fop-s\">" + esc(sub) + "</div>" : "") + "</div><div style=\"display:flex;flex-direction:column;align-items:flex-end;gap:.25rem\"><span class=\"fop-tag" + (t.label.indexOf("ED") === 0 ? " fop-e" : "") + "\">" + esc(t.label) + "</span><span class=\"fop-yt\">YouTube</span></div></div>"
+                    return "<div class=\"fop-row" + (inRanges(t, ep) ? " fop-now" : "") + "\" data-fop-act=\"yt\" data-fop-arg=\"" + esc(t.link || yt(t, s.title)) + "\" title=\"" + (t.link ? "Open the video" : "Search it on YouTube") + "\"><div><div class=\"fop-t\">" + esc(t.title || "Unknown title") + "</div>"
+                        + (sub ? "<div class=\"fop-s\">" + esc(sub) + "</div>" : "") + "</div><div style=\"display:flex;flex-direction:column;align-items:flex-end;gap:.25rem\"><span class=\"fop-tag" + (t.label.indexOf("ED") === 0 ? " fop-e" : "") + "\">" + esc(t.label) + "</span><span class=\"fop-yt\">" + (t.link ? "Video" : "Search") + "</span></div></div>"
                 }
                 s.data.op.forEach((t) => rows.push(one(t)))
                 s.data.ed.forEach((t) => rows.push(one(t)))
