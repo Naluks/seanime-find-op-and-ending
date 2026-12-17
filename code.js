@@ -32,6 +32,21 @@ function init() {
         }
         const writeStore = (key, value) => { try { $storage.set(key, value) } catch (e) {} }
 
+        // settings (both on by default)
+        const saved = readStore("settings", null) || {}
+        const settings = {
+            button: saved.button !== false, // OP / ED button on anime pages
+            skip: saved.skip !== false,     // fill in missing skip times
+        }
+        const saveSettings = () => writeStore("settings", settings)
+
+        // a request that never answers would leave the tray on "Loading..." forever
+        const within = (promise, ms, what) => new Promise((resolve, reject) => {
+            let done = false
+            ctx.setTimeout(() => { if (!done) { done = true; reject(new Error(what + " took too long (over " + Math.round(ms / 1000) + "s)")) } }, ms)
+            promise.then((v) => { if (!done) { done = true; resolve(v) } }, (e) => { if (!done) { done = true; reject(e) } })
+        })
+
         // chapters that already mark an opening or an ending
         const OP_WORDS = /(^|[^a-z])(op|opening|intro|ncop)([^a-z]|$)/i
         const ED_WORDS = /(^|[^a-z])(ed|ending|outro|credits|nced)([^a-z]|$)/i
@@ -59,7 +74,7 @@ function init() {
             const out = { op: [], ed: [] }
             try {
                 const url = ANISKIP + malId + "/" + episode + "?types=op&types=ed&episodeLength=0"
-                const res = await ctx.fetch(url)
+                const res = await within(ctx.fetch(url), 10000, "AniSkip")
                 if (res.ok) {
                     const json = res.json()
                     ;((json && json.results) || []).forEach((r) => {
@@ -110,7 +125,7 @@ function init() {
                 themeCache[malId] = saved.data
                 return saved.data
             }
-            const res = await ctx.fetch(JIKAN + malId + "/themes")
+            const res = await within(ctx.fetch(JIKAN + malId + "/themes"), 12000, "Jikan")
             if (!res.ok) throw new Error("Jikan HTTP " + res.status)
             const json = res.json()
             const d = (json && json.data) || {}
@@ -126,7 +141,7 @@ function init() {
         // ------------------------------------------------------------ skip button
         let lastRun = ""
         async function fillSkipData(info) {
-            if (!info) return
+            if (!info || !settings.skip) return
             const media = info.media
             const ep = info.episode
             if (!media || !media.idMal || !ep) return
@@ -180,7 +195,8 @@ function init() {
         async function load(id, malId, episode) {
             try {
                 const data = await themes(malId)
-                const skip = episode > 0 ? await aniskip(malId, episode) : null
+                let skip = null
+                try { skip = episode > 0 ? await aniskip(malId, episode) : null } catch (e) {}
                 const cur = view.get()
                 if (cur.id !== id) return
                 view.set(Object.assign({}, cur, { status: "ready", data: data, skip: skip, error: "" }))
@@ -210,12 +226,21 @@ function init() {
             ], { gap: 3, style: { alignItems: "center", justifyContent: "space-between" } })
         }
 
+        const buttonRef = ctx.fieldRef(settings.button)
+        const skipRef = ctx.fieldRef(settings.skip)
+        function withSettings(items) {
+            items.push(tray.div([], { style: { borderTop: "1px solid rgba(255,255,255,0.1)", marginTop: "0.25rem" } }))
+            items.push(tray.switch("Show the OP / ED button on anime pages", { fieldRef: buttonRef, onChange: "fop-button", side: "right" }))
+            items.push(tray.switch("Fill in missing skip times from AniSkip", { fieldRef: skipRef, onChange: "fop-skip", side: "right" }))
+            return tray.stack(items, { gap: 3 })
+        }
+
         tray.render(() => {
             const v = view.get()
             const items = [tray.text("Openings and endings", { style: { fontWeight: "600", fontSize: "1rem" } })]
             if (!v.id) {
                 items.push(tray.text("Play an episode, or press the OP/ED button on an anime page.", { style: { opacity: "0.6" } }))
-                return tray.stack(items, { gap: 3 })
+                return withSettings(items)
             }
             items.push(tray.text(v.title + (v.episode ? "  -  episode " + v.episode : ""), { style: { opacity: "0.8" } }))
             if (v.status === "nomal") {
@@ -235,11 +260,14 @@ function init() {
                     v.skip.ed.forEach((x, i) => bits.push("ED " + mmss(x.startTime) + "-" + mmss(x.endTime)))
                     items.push(tray.text("Skip times for this episode: " + bits.join("   "), { style: { opacity: "0.7", fontSize: "0.75rem" } }))
                 }
+                else if (v.skip && v.episode) {
+                    items.push(tray.text("AniSkip has no skip times for episode " + v.episode + " of this anime, so no skip button can be added from it.", { style: { color: "#f59e0b", fontSize: "0.75rem" } }))
+                }
                 if (!v.data.op.length && !v.data.ed.length) items.push(tray.text("No openings or endings are listed for this anime.", { style: { opacity: "0.6" } }))
                 v.data.op.forEach((t) => items.push(themeBlock(t, v.episode, v.title)))
                 v.data.ed.forEach((t) => items.push(themeBlock(t, v.episode, v.title)))
             }
-            return tray.stack(items, { gap: 3 })
+            return withSettings(items)
         })
         ctx.registerEventHandler("fop-retry", () => {
             const v = view.get()
@@ -251,11 +279,22 @@ function init() {
 
         // ------------------------------------------------------------ anime page button
         const button = ctx.action.newAnimePageButton({ label: "OP / ED", intent: "gray-subtle", tooltipText: "Show the openings and endings" })
-        button.mount()
         button.onClick((event) => {
             const cur = view.get()
             setMedia(event.media, cur.id === event.media.id ? cur.episode : 0)
             tray.open()
+        })
+        const applyButton = () => { if (settings.button) button.mount(); else button.unmount() }
+        applyButton()
+
+        ctx.registerEventHandler("fop-button", (event) => {
+            settings.button = !!(event && event.value !== undefined ? event.value : buttonRef.current)
+            saveSettings()
+            applyButton()
+        })
+        ctx.registerEventHandler("fop-skip", (event) => {
+            settings.skip = !!(event && event.value !== undefined ? event.value : skipRef.current)
+            saveSettings()
         })
 
         // ------------------------------------------------------------ playback
