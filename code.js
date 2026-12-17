@@ -59,19 +59,45 @@ function init() {
             Promise.resolve(promise).then((v) => { if (!done) { done = true; resolve(v) } }, () => { if (!done) { done = true; resolve(null) } })
         })
 
-        // GET a JSON document. The plain client goes first, then the browser-like one (the first one that answers wins).
+        // The page itself can fetch too (a different network path than the plugin's): used when the plugin's requests fail
+        const pending = {}
+        let reqId = 0
+        let pageQueue = Promise.resolve()
+        function pageFetch(url, what) {
+            // one at a time: the bridge carries a single request
+            const run = pageQueue.then(() => pageFetchNow(url, what))
+            pageQueue = run.then(() => {}, () => {})
+            return run
+        }
+        async function pageFetchNow(url, what) {
+            const bridge = await soft(ctx.dom.queryOne(BRIDGE), 3000)
+            if (!bridge || bridge === TIMEOUT) throw new Error(what + ": the page is not ready")
+            const id = ++reqId
+            const answer = new Promise((resolve) => { pending[id] = resolve })
+            bridge.setAttribute("data-req", JSON.stringify({ id: id, url: url }))
+            try {
+                const r = await timed(answer, 12000, what + " (page)")
+                if (r.status === 404) return { missing: true, json: null }
+                if (r.status < 200 || r.status >= 300) throw new Error(what + " HTTP " + r.status + (r.status === 0 ? " " + r.body : ""))
+                return { missing: false, json: JSON.parse(r.body) }
+            }
+            finally { delete pending[id] }
+        }
+
+        // GET a JSON document: the plain client first, then the browser-like one, then the page itself.
         async function getJson(url, what) {
             let last = null
             for (const plain of [true, false]) {
                 try {
-                    const res = await timed(ctx.fetch(url, { noCloudflareBypass: plain, timeout: 9, headers: { "Accept": "application/json" } }), 10000, what)
+                    const res = await timed(ctx.fetch(url, { noCloudflareBypass: plain, timeout: 8, headers: { "Accept": "application/json" } }), 9000, what)
                     if (res.status === 404) return { missing: true, json: null }
                     if (!res.ok) { last = new Error(what + " HTTP " + res.status); continue }
                     return { missing: false, json: res.json() }
                 }
                 catch (e) { last = e }
             }
-            throw last || new Error(what + " failed")
+            try { return await pageFetch(url, what) }
+            catch (e) { throw new Error(clean(last && last.message) + " / " + clean(e && e.message)) }
         }
 
         // ------------------------------------------------------------ AniSkip
@@ -151,18 +177,17 @@ function init() {
                 themeCache[malId] = saved.data
                 return saved.data
             }
-            let data = null
-            const problems = []
-            try { data = await fromJikan(malId) } catch (e) { problems.push(String(e && e.message ? e.message : e)) }
-            if (!data || (!data.op.length && !data.ed.length)) {
-                try {
-                    const alt = await fromAnimeThemes(malId)
-                    if (alt.op.length || alt.ed.length) data = alt
-                    else if (!data) data = alt
-                }
-                catch (e) { problems.push(String(e && e.message ? e.message : e)) }
+            const asked = await Promise.all([
+                fromJikan(malId).then((v) => ({ v: v }), (e) => ({ e: e })),
+                fromAnimeThemes(malId).then((v) => ({ v: v }), (e) => ({ e: e })),
+            ])
+            const full = asked.filter((x) => x.v && (x.v.op.length || x.v.ed.length))
+            let data = full.length ? full[0].v : null
+            if (!data) {
+                const any = asked.filter((x) => x.v)
+                if (any.length) data = any[0].v
             }
-            if (!data) throw new Error(problems.join("; ") || "no answer")
+            if (!data) throw new Error(asked.map((x) => clean(x.e && x.e.message)).filter((x) => x).join("; ") || "no answer")
             if (data.op.length || data.ed.length) {
                 themeCache[malId] = data
                 writeStore("themes2-" + malId, { at: Date.now(), data: data })
@@ -343,9 +368,6 @@ function init() {
                 }
             }
             const menu = "<div class=\"fop-menu\">" + body
-                + "<div class=\"fop-sep\"></div>"
-                + "<div class=\"fop-act\" data-fop-act=\"skip\">" + (settings.skip ? "Filling in missing skip times: on (click to turn off)" : "Filling in missing skip times: off (click to turn on)") + "</div>"
-                + "<div class=\"fop-act\" data-fop-act=\"hide\">Hide this button (turn it back on from the OP / ED tray icon)</div>"
                 + "</div>"
             const dim = s.status === "nomal" || s.status === "error"
             return CSS + "<div class=\"fop-btn" + (dim ? " fop-dim" : "") + "\" data-fop-act=\"menu\" title=\"Openings and endings\">" + ICON_NOTE + "<span>OP / ED</span></div>" + menu
@@ -404,7 +426,7 @@ function init() {
 
         // ------------------------------------------------------------ the page script (clicks are handled in the page, instantly)
         function fopClient() {
-            var VERSION = "1"
+            var VERSION = "2"
             if (window.__fopClient === VERSION) return
             if (typeof window.__fopDispose === "function") { try { window.__fopDispose() } catch (e) {} }
             window.__fopClient = VERSION
@@ -437,11 +459,30 @@ function init() {
                     return
                 }
                 if (act === "yt") { window.open(arg, "_blank", "noopener"); return }
-                if (act === "hide") closeMenus()
                 send(act, arg)
             }
             document.addEventListener("click", onClick, true)
-            window.__fopDispose = function () { document.removeEventListener("click", onClick, true); window.__fopClient = null }
+            // requests from the plugin that the page makes itself
+            var lastReq = ""
+            function poll() {
+                var b = document.querySelector("[data-fop-bridge]")
+                if (!b) return
+                var r = b.getAttribute("data-req")
+                if (!r || r === lastReq) return
+                lastReq = r
+                var q
+                try { q = JSON.parse(r) } catch (e) { return }
+                fetch(q.url, { headers: { "Accept": "application/json" } }).then(function (res) {
+                    return res.text().then(function (t) { return { status: res.status, body: t } })
+                }).catch(function (e) {
+                    return { status: 0, body: String(e) }
+                }).then(function (o) {
+                    b.setAttribute("data-result", JSON.stringify({ id: q.id, status: o.status, body: o.body }))
+                    send("fetched", q.id)
+                })
+            }
+            var pollTimer = setInterval(poll, 300)
+            window.__fopDispose = function () { clearInterval(pollTimer); document.removeEventListener("click", onClick, true); window.__fopClient = null }
         }
 
         let setupRunning = false
@@ -460,7 +501,13 @@ function init() {
                     try {
                         const el = await ctx.dom.queryOne(BRIDGE)
                         if (!el) return
-                        handle(String(await el.getAttribute("data-act")), String(await el.getAttribute("data-arg")))
+                        const act = String(await el.getAttribute("data-act"))
+                        if (act === "fetched") {
+                            const r = JSON.parse(String(await el.getAttribute("data-result")))
+                            if (pending[r.id]) pending[r.id](r)
+                            return
+                        }
+                        handle(act, String(await el.getAttribute("data-arg")))
                     }
                     catch (e) { console.warn("Find OP and END: could not handle a click", e) }
                 })
@@ -476,20 +523,6 @@ function init() {
                 const id = Number(arg) || currentId()
                 const s = states[id]
                 if (s) { s.status = "loading"; s.error = ""; s.started = 0; themeCache[s.malId] = undefined; fetchAll(id); scheduleBar(0, true) }
-            }
-            else if (act === "skip") {
-                settings.skip = !settings.skip
-                saveSettings()
-                skipRef.setValue(settings.skip)
-                scheduleBar(0, true)
-                tray.update()
-            }
-            else if (act === "hide") {
-                settings.button = false
-                saveSettings()
-                buttonRef.setValue(false)
-                scheduleBar(0, true)
-                tray.update()
             }
         }
 

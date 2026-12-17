@@ -3,9 +3,9 @@
 A Seanime plugin about openings and endings.
 
 ## Features
-- **OP / ED button.** An **OP / ED** button on every anime page, in the same style as Sequel Alert's button. Its menu lists all openings and endings of the anime, always labelled OP 1, OP 2, ED 1, ED 2... Each row shows the song, the artist, the episodes it is used in, and a **YouTube** link (click the row) that searches for it. The menu also has options to turn off the skip-time filling and to hide the button.
+- **OP / ED button.** An **OP / ED** button on every anime page, in the same style as Sequel Alert's button. Its menu lists all openings and endings of the anime, always labelled OP 1, OP 2, ED 1, ED 2... Each row shows the song, the artist, the episodes it is used in, and a **YouTube** link (click the row) that searches for it. The menu has no settings; those are in the tray.
 - **Skip times.** When you play an episode and Seanime has no opening or ending to skip, the plugin looks the times up on AniSkip and gives them to the player, so the skip button appears. Chapters already in the file are kept. Seanime only builds chapter marks from skip times when the file has no chapters of its own.
-- **Tray icon.** The same list, plus two switches: show the OP / ED button, and fill in missing skip times. Use it to bring the button back after hiding it.
+- **Tray icon.** The same list, plus the two settings: show the OP / ED button, and fill in missing skip times.
 
 ## Requirements
 - Seanime 3.x with plugins enabled.
@@ -26,6 +26,7 @@ In Seanime open **Extensions**, choose **Add extension** and paste:
 Then grant the permissions and reload with Ctrl+R.
 
 ## Changelog
+- **1.3.0** - The menu no longer has options (they are only in the tray). Songs: Jikan and AnimeThemes are asked at the same time, and when the plugin's own connection fails the page makes the request itself, which fixes "took too long" errors on connections where the plugin is blocked.
 - **1.2.0** - The OP / ED button now looks and works like Sequel Alert's (a menu on the anime page) and can be hidden. Songs now fall back to AnimeThemes when Jikan fails, requests try a plain connection first and end with an error instead of loading forever, and the skip-time lookup no longer waits forever for the player.
 - **1.1.0** - New icon. The tray now has two switches: show the OP / ED button on anime pages, and fill in missing skip times. Requests that never answer now end with an error message instead of "Loading..." forever. The tray says when AniSkip has no skip times for the episode.
 - **1.0.0** - First version: AniSkip skip times when missing, and the OP / ED list with songs and YouTube links.
