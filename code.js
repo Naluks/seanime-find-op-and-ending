@@ -3,18 +3,24 @@
 /// <reference path="./app.d.ts" />
 /// <reference path="./core.d.ts" />
 
-// Find OP and END
-// 1. When the episode you play has no opening / ending chapters, the skip times come from AniSkip.
-// 2. A tray lists the openings and endings of an anime (OP 1, OP 2, ED 1...) with song, artist and a YouTube search link.
+// Find OP and END for Seanime
+// 1. An "OP / ED" button on the anime page (same style as Sequel Alert's button) with a menu that lists every opening and
+//    ending of the anime: OP 1, OP 2, ED 1... with song, artist and a YouTube link.
+// 2. When the episode you play has no skip times, they are looked up on AniSkip and given to the player.
 
 function init() {
     $ui.register((ctx) => {
         const ICON = "https://raw.githubusercontent.com/Naluks/seanime-find-op-and-ending/main/icon.png"
         const ANISKIP = "https://api.aniskip.com/v2/skip-times/"
         const JIKAN = "https://api.jikan.moe/v4/anime/"
+        const ANIMETHEMES = "https://api.animethemes.moe/anime"
+        const ROW = "[data-anime-meta-section-buttons-row]"
+        const BAR = "[data-fop-bar]"
+        const BRIDGE = "[data-fop-bridge]"
 
         // ------------------------------------------------------------ helpers
         const clean = (s) => String(s === undefined || s === null ? "" : s)
+        const esc = (t) => clean(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
         const mmss = (sec) => {
             const s = Math.max(0, Math.round(Number(sec) || 0))
             return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")
@@ -26,44 +32,46 @@ function init() {
         const readStore = (key, fallback) => {
             try {
                 const v = $storage.get(key)
-                return v === undefined || v === null ? fallback : v
+                return v === undefined || v === null ? fallback : JSON.parse(JSON.stringify(v))
             }
             catch (e) { return fallback }
         }
         const writeStore = (key, value) => { try { $storage.set(key, value) } catch (e) {} }
 
-        // settings (both on by default)
         const saved = readStore("settings", null) || {}
         const settings = {
-            button: saved.button !== false, // OP / ED button on anime pages
+            button: saved.button !== false, // the OP / ED button on anime pages
             skip: saved.skip !== false,     // fill in missing skip times
         }
         const saveSettings = () => writeStore("settings", settings)
 
-        // a request that never answers would leave the tray on "Loading..." forever
-        const within = (promise, ms, what) => new Promise((resolve, reject) => {
+        // a request that never answers must end with an error, never wait forever
+        const timed = (promise, ms, what) => new Promise((resolve, reject) => {
             let done = false
             ctx.setTimeout(() => { if (!done) { done = true; reject(new Error(what + " took too long (over " + Math.round(ms / 1000) + "s)")) } }, ms)
-            promise.then((v) => { if (!done) { done = true; resolve(v) } }, (e) => { if (!done) { done = true; reject(e) } })
+            Promise.resolve(promise).then((v) => { if (!done) { done = true; resolve(v) } }, (e) => { if (!done) { done = true; reject(e) } })
+        })
+        // the page can be busy: never wait long for it, and treat a timeout as "no answer"
+        const TIMEOUT = { timeout: true }
+        const soft = (promise, ms) => new Promise((resolve) => {
+            let done = false
+            ctx.setTimeout(() => { if (!done) { done = true; resolve(TIMEOUT) } }, ms)
+            Promise.resolve(promise).then((v) => { if (!done) { done = true; resolve(v) } }, () => { if (!done) { done = true; resolve(null) } })
         })
 
-        // chapters that already mark an opening or an ending
-        const OP_WORDS = /(^|[^a-z])(op|opening|intro|ncop)([^a-z]|$)/i
-        const ED_WORDS = /(^|[^a-z])(ed|ending|outro|credits|nced)([^a-z]|$)/i
-        // finds the opening / ending chapter and returns its interval in seconds
-        const chapterKinds = (chapters) => {
-            const list = chapters || []
-            const out = { op: null, ed: null }
-            list.forEach((c, i) => {
-                const t = clean(c && c.text)
-                const start = Number(c && c.start)
-                let end = Number(c && c.end)
-                if (!(end > start)) end = Number(list[i + 1] && list[i + 1].start)
-                const interval = end > start ? { startTime: start, endTime: end } : { startTime: start, endTime: start }
-                if (!out.op && OP_WORDS.test(t)) out.op = interval
-                else if (!out.ed && ED_WORDS.test(t)) out.ed = interval
-            })
-            return out
+        // GET a JSON document. The plain client goes first, then the browser-like one (the first one that answers wins).
+        async function getJson(url, what) {
+            let last = null
+            for (const plain of [true, false]) {
+                try {
+                    const res = await timed(ctx.fetch(url, { noCloudflareBypass: plain, timeout: 9, headers: { "Accept": "application/json" } }), 10000, what)
+                    if (res.status === 404) return { missing: true, json: null }
+                    if (!res.ok) { last = new Error(what + " HTTP " + res.status); continue }
+                    return { missing: false, json: res.json() }
+                }
+                catch (e) { last = e }
+            }
+            throw last || new Error(what + " failed")
         }
 
         // ------------------------------------------------------------ AniSkip
@@ -72,36 +80,22 @@ function init() {
             const key = malId + ":" + episode
             if (skipCache[key]) return skipCache[key]
             const out = { op: [], ed: [] }
-            try {
-                const url = ANISKIP + malId + "/" + episode + "?types=op&types=ed&episodeLength=0"
-                const res = await within(ctx.fetch(url), 10000, "AniSkip")
-                if (res.ok) {
-                    const json = res.json()
-                    ;((json && json.results) || []).forEach((r) => {
-                        const iv = r && r.interval
-                        if (!iv || !(Number(iv.endTime) > Number(iv.startTime))) return
-                        const kind = clean(r.skipType)
-                        const entry = { startTime: Number(iv.startTime), endTime: Number(iv.endTime) }
-                        if (kind === "op" || kind === "mixed-op") out.op.push(entry)
-                        else if (kind === "ed" || kind === "mixed-ed") out.ed.push(entry)
-                    })
-                }
-                else if (res.status !== 404) {
-                    console.log("Find OP and END: AniSkip HTTP " + res.status)
-                    return out // do not cache failures
-                }
-            }
-            catch (e) {
-                console.log("Find OP and END: AniSkip error " + String(e && e.message ? e.message : e))
-                return out
-            }
+            const r = await getJson(ANISKIP + malId + "/" + episode + "?types=op&types=ed&episodeLength=0", "AniSkip")
+            const json = r.json
+            ;((json && json.results) || []).forEach((x) => {
+                const iv = x && x.interval
+                if (!iv || !(Number(iv.endTime) > Number(iv.startTime))) return
+                const kind = clean(x.skipType)
+                const entry = { startTime: Number(iv.startTime), endTime: Number(iv.endTime) }
+                if (kind === "op" || kind === "mixed-op") out.op.push(entry)
+                else if (kind === "ed" || kind === "mixed-ed") out.ed.push(entry)
+            })
             skipCache[key] = out
             return out
         }
 
-        // ------------------------------------------------------------ Jikan themes
+        // ------------------------------------------------------------ the songs
         function parseRange(text) {
-            // "1-13", "1, 3-5", "1-13, 15"  ->  [[1,13],[1,1],...]
             const ranges = []
             clean(text).replace(/eps?\.?/ig, "").split(",").forEach((part) => {
                 const m = part.trim().match(/^(\d+)\s*(?:-\s*(\d+))?$/)
@@ -116,29 +110,150 @@ function init() {
             if (!m) return { label: label, title: s, artist: "", ranges: [] }
             return { label: label, title: clean(m[2]).trim(), artist: clean(m[3]).trim(), ranges: parseRange(m[4]) }
         }
+        async function fromJikan(malId) {
+            const r = await getJson(JIKAN + malId + "/themes", "Jikan")
+            const d = (r.json && r.json.data) || {}
+            return {
+                op: (d.openings || []).map((x, i) => parseTheme(x, i, "op")),
+                ed: (d.endings || []).map((x, i) => parseTheme(x, i, "ed")),
+            }
+        }
+        async function fromAnimeThemes(malId) {
+            const q = "filter%5Bhas%5D=resources&filter%5Bsite%5D=MyAnimeList&filter%5Bexternal_id%5D=" + malId
+                + "&include=animethemes.song.artists,animethemes.animethemeentries"
+            const r = await getJson(ANIMETHEMES + "?" + q, "AnimeThemes")
+            const anime = (r.json && r.json.anime && r.json.anime[0]) || null
+            const out = { op: [], ed: [] }
+            if (!anime) return out
+            ;(anime.animethemes || []).forEach((t) => {
+                const kind = clean(t.type).toLowerCase() === "ed" ? "ed" : clean(t.type).toLowerCase() === "op" ? "op" : ""
+                if (!kind) return
+                const ranges = []
+                ;(t.animethemeentries || []).forEach((e) => parseRange(e.episodes).forEach((x) => ranges.push(x)))
+                out[kind].push({
+                    seq: Number(t.sequence) || 0,
+                    title: clean(t.song && t.song.title).trim(),
+                    artist: ((t.song && t.song.artists) || []).map((a) => clean(a.name)).filter((x) => x).join(", "),
+                    ranges: ranges,
+                })
+            })
+            ;["op", "ed"].forEach((kind) => {
+                out[kind].sort((a, b) => (a.seq || 999) - (b.seq || 999))
+                out[kind].forEach((t, i) => { t.label = (kind === "op" ? "OP " : "ED ") + (i + 1) })
+            })
+            return out
+        }
         const themeCache = {}
-        let themeError = ""
         async function themes(malId) {
             if (themeCache[malId]) return themeCache[malId]
-            const saved = readStore("themes-" + malId, null)
+            const saved = readStore("themes2-" + malId, null)
             if (saved && saved.at && Date.now() - saved.at < 7 * 24 * 3600 * 1000) {
                 themeCache[malId] = saved.data
                 return saved.data
             }
-            const res = await within(ctx.fetch(JIKAN + malId + "/themes"), 12000, "Jikan")
-            if (!res.ok) throw new Error("Jikan HTTP " + res.status)
-            const json = res.json()
-            const d = (json && json.data) || {}
-            const data = {
-                op: (d.openings || []).map((x, i) => parseTheme(x, i, "op")),
-                ed: (d.endings || []).map((x, i) => parseTheme(x, i, "ed")),
+            let data = null
+            const problems = []
+            try { data = await fromJikan(malId) } catch (e) { problems.push(String(e && e.message ? e.message : e)) }
+            if (!data || (!data.op.length && !data.ed.length)) {
+                try {
+                    const alt = await fromAnimeThemes(malId)
+                    if (alt.op.length || alt.ed.length) data = alt
+                    else if (!data) data = alt
+                }
+                catch (e) { problems.push(String(e && e.message ? e.message : e)) }
             }
-            themeCache[malId] = data
-            writeStore("themes-" + malId, { at: Date.now(), data: data })
+            if (!data) throw new Error(problems.join("; ") || "no answer")
+            if (data.op.length || data.ed.length) {
+                themeCache[malId] = data
+                writeStore("themes2-" + malId, { at: Date.now(), data: data })
+            }
             return data
         }
 
-        // ------------------------------------------------------------ skip button
+        // ------------------------------------------------------------ what we know about each anime
+        const states = {} // anime id -> { malId, title, status: loading|ready|error|nomal, error, data, skip, episode }
+        const cur = ctx.state({ id: 0, episode: 0, rev: 0 })
+        const bump = () => { const c = cur.get(); cur.set({ id: c.id, episode: c.episode, rev: c.rev + 1 }) }
+
+        // the media of an anime page: from your list first (cheap), then asked from AniList once
+        const mediaMemo = {}
+        function mediaFor(id) {
+            if (id in mediaMemo) return mediaMemo[id]
+            let found = null
+            try {
+                const collection = $anilist.getAnimeCollection(false)
+                const lists = (collection && collection.MediaListCollection && collection.MediaListCollection.lists) || []
+                for (let i = 0; i < lists.length && !found; i++) {
+                    const entries = lists[i].entries || []
+                    for (let j = 0; j < entries.length; j++) {
+                        if (entries[j].media && entries[j].media.id === id) { found = entries[j].media; break }
+                    }
+                }
+            }
+            catch (e) {}
+            if (!found) {
+                try { found = $anilist.getAnime(id) } catch (e) { found = null }
+            }
+            mediaMemo[id] = found
+            return found
+        }
+        function ensure(id, media, episode) {
+            let s = states[id]
+            if (!s) s = states[id] = { malId: 0, title: "", status: "loading", error: "", data: null, skip: null, episode: 0 }
+            if (media) {
+                s.malId = Number(media.idMal) || s.malId
+                s.title = titleOf(media)
+            }
+            if (episode) s.episode = Number(episode) || 0
+            if (!s.malId) {
+                const m = mediaFor(id)
+                if (m) { s.malId = Number(m.idMal) || 0; s.title = titleOf(m) }
+            }
+            if (!s.malId) { s.status = "nomal"; return s }
+            if (s.status === "nomal") s.status = "loading"
+            if (s.status === "loading" && !s.started) fetchAll(id)
+            return s
+        }
+        async function fetchAll(id) {
+            const s = states[id]
+            s.started = Date.now()
+            s.status = "loading"
+            try {
+                const data = await themes(s.malId)
+                s.data = data
+                s.status = "ready"
+                s.error = ""
+            }
+            catch (e) {
+                s.status = "error"
+                s.error = String(e && e.message ? e.message : e)
+                console.log("Find OP and END: could not load the songs for " + s.malId + ": " + s.error)
+            }
+            if (s.episode > 0) {
+                try { s.skip = await aniskip(s.malId, s.episode) } catch (e) { s.skip = null }
+            }
+            s.started = 0
+            bump()
+            scheduleBar(0, true)
+        }
+
+        // ------------------------------------------------------------ skip times for the player
+        const OP_WORDS = /(^|[^a-z])(op|opening|intro|ncop)([^a-z]|$)/i
+        const ED_WORDS = /(^|[^a-z])(ed|ending|outro|credits|nced)([^a-z]|$)/i
+        const chapterKinds = (chapters) => {
+            const list = chapters || []
+            const out = { op: null, ed: null }
+            list.forEach((c, i) => {
+                const t = clean(c && c.text)
+                const start = Number(c && c.start)
+                let end = Number(c && c.end)
+                if (!(end > start)) end = Number(list[i + 1] && list[i + 1].start)
+                const interval = end > start ? { startTime: start, endTime: end } : { startTime: start, endTime: start }
+                if (!out.op && OP_WORDS.test(t)) out.op = interval
+                else if (!out.ed && ED_WORDS.test(t)) out.ed = interval
+            })
+            return out
+        }
         let lastRun = ""
         async function fillSkipData(info) {
             if (!info || !settings.skip) return
@@ -153,16 +268,21 @@ function init() {
 
             const have = chapterKinds(info.mkvMetadata && info.mkvMetadata.chapters)
             let current = undefined
-            try { current = await ctx.videoCore.getSkipData() } catch (e) {}
+            const got = await soft(ctx.videoCore.getSkipData(), 3000)
+            if (got && got !== TIMEOUT) current = got
             const hasOp = !!have.op || !!(current && current.op)
             const hasEd = !!have.ed || !!(current && current.ed)
             if (hasOp && hasEd) return
 
-            const found = await aniskip(media.idMal, epNum)
+            let found = null
+            try { found = await aniskip(media.idMal, epNum) }
+            catch (e) { console.log("Find OP and END: AniSkip failed: " + String(e && e.message ? e.message : e)); return }
             const op = !hasOp && found.op.length ? found.op[0] : null
             const ed = !hasEd && found.ed.length ? found.ed[0] : null
-            if (!op && !ed) return
-
+            if (!op && !ed) {
+                try { ctx.videoCore.showMessage("Find OP and END: AniSkip has no skip times for this episode", 3000) } catch (e) {}
+                return
+            }
             ctx.videoCore.setSkipData({
                 op: op ? { interval: op } : (current && current.op) || (have.op ? { interval: have.op } : null),
                 ed: ed ? { interval: ed } : (current && current.ed) || (have.ed ? { interval: have.ed } : null),
@@ -173,135 +293,309 @@ function init() {
             try { ctx.videoCore.showMessage("Skip times found: " + parts.join(", "), 3000) } catch (e) {}
         }
 
-        // ------------------------------------------------------------ tray
-        const tray = ctx.newTray({ iconUrl: ICON, withContent: true, width: "26rem" })
-        const view = ctx.state({ id: 0, malId: 0, title: "", episode: 0, status: "idle", error: "", data: null, skip: null })
+        // ------------------------------------------------------------ the button on the anime page
+        const page = ctx.state({ pathname: "/", id: 0 })
+        const currentId = () => { const p = page.get(); return p.pathname === "/entry" ? p.id : 0 }
 
-        function setMedia(media, episode) {
-            if (!media) return
-            const same = view.get().id === media.id
-            view.set({
-                id: media.id,
-                malId: Number(media.idMal) || 0,
-                title: titleOf(media),
-                episode: Number(episode) || 0,
-                status: media.idMal ? "loading" : "nomal",
-                error: "",
-                data: same ? view.get().data : null,
-                skip: same ? view.get().skip : null,
-            })
-            if (media.idMal) load(media.id, Number(media.idMal), Number(episode) || 0)
+        const ICON_NOTE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>'
+        const CSS = "<style>"
+            + "[data-fop-bar]{position:relative;display:inline-flex}[data-fop-bar] .fop-menu{display:none}[data-fop-bar][data-open] .fop-menu{display:block}"
+            + ".fop-btn{display:inline-flex;align-items:center;gap:.45rem;height:2.5rem;padding:0 .9rem;border-radius:.5rem;cursor:pointer;user-select:none;font-weight:600;font-size:.9rem;color:#fff;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.12)}"
+            + ".fop-btn:hover{background:rgba(255,255,255,.2)}.fop-btn.fop-dim{color:rgba(255,255,255,.5)}"
+            + ".fop-menu{position:absolute;bottom:2.9rem;left:0;z-index:60;width:23rem;max-width:90vw;max-height:70vh;overflow:auto;padding:.4rem;border-radius:.75rem;background:#0c0c10;border:1px solid rgba(255,255,255,.14);box-shadow:0 12px 40px rgba(0,0,0,.6)}"
+            + ".fop-row{display:flex;gap:.6rem;align-items:center;justify-content:space-between;padding:.55rem .6rem;border-radius:.5rem;cursor:pointer}"
+            + ".fop-row:hover{background:rgba(255,255,255,.08)}.fop-row.fop-now{background:rgba(34,197,94,.14)}"
+            + ".fop-t{font-weight:600;font-size:.9rem;color:#fff;line-height:1.25}"
+            + ".fop-s{font-size:.75rem;color:rgba(255,255,255,.6);margin-top:.15rem}"
+            + ".fop-tag{flex:none;font-size:.7rem;font-weight:700;padding:.15rem .5rem;border-radius:9999px;background:rgba(239,68,68,.3);color:#fca5a5}"
+            + ".fop-tag.fop-e{background:rgba(97,82,223,.35);color:#c4b9ff}"
+            + ".fop-yt{flex:none;font-size:.72rem;color:rgba(255,255,255,.55);text-decoration:underline}"
+            + ".fop-sep{height:1px;background:rgba(255,255,255,.1);margin:.3rem 0}"
+            + ".fop-act{padding:.5rem .6rem;border-radius:.5rem;cursor:pointer;font-size:.8rem;color:rgba(255,255,255,.75)}.fop-act:hover{background:rgba(255,255,255,.08);color:#fff}"
+            + ".fop-warn{padding:.6rem;font-size:.78rem;color:#fbbf24}.fop-err{padding:.6rem;font-size:.78rem;color:#f87171}"
+            + "</style>"
+
+        const yt = (t, anime) => "https://www.youtube.com/results?search_query=" + encodeURIComponent([anime, t.title, t.artist].filter((x) => x).join(" "))
+        const inRanges = (t, ep) => ep > 0 && (t.ranges || []).some((r) => ep >= r[0] && ep <= r[1])
+
+        function barHtml(id) {
+            const s = states[id] || { status: "loading", title: "" }
+            const ep = s.episode || 0
+            let body = ""
+            if (s.status === "nomal") body = "<div class=\"fop-warn\">AniList has no MyAnimeList id for this anime, so its songs can't be looked up.</div>"
+            else if (s.status === "loading") body = "<div class=\"fop-s\" style=\"padding:.6rem\">Loading the openings and endings...</div>"
+            else if (s.status === "error") body = "<div class=\"fop-err\">Could not load the songs: " + esc(s.error) + "</div><div class=\"fop-act\" data-fop-act=\"retry\" data-fop-arg=\"" + id + "\">Try again</div>"
+            else if (s.data) {
+                const rows = []
+                const one = (t) => {
+                    const sub = [t.artist, (t.ranges && t.ranges.length) ? "eps " + t.ranges.map((r) => r[0] === r[1] ? r[0] : r[0] + "-" + r[1]).join(", ") : ""].filter((x) => x).join(" | ")
+                    return "<div class=\"fop-row" + (inRanges(t, ep) ? " fop-now" : "") + "\" data-fop-act=\"yt\" data-fop-arg=\"" + esc(yt(t, s.title)) + "\" title=\"Search it on YouTube\"><div><div class=\"fop-t\">" + esc(t.title || "Unknown title") + "</div>"
+                        + (sub ? "<div class=\"fop-s\">" + esc(sub) + "</div>" : "") + "</div><div style=\"display:flex;flex-direction:column;align-items:flex-end;gap:.25rem\"><span class=\"fop-tag" + (t.label.indexOf("ED") === 0 ? " fop-e" : "") + "\">" + esc(t.label) + "</span><span class=\"fop-yt\">YouTube</span></div></div>"
+                }
+                s.data.op.forEach((t) => rows.push(one(t)))
+                s.data.ed.forEach((t) => rows.push(one(t)))
+                body = rows.length ? rows.join("") : "<div class=\"fop-s\" style=\"padding:.6rem\">No openings or endings are listed for this anime.</div>"
+                if (s.skip && (s.skip.op.length || s.skip.ed.length)) {
+                    const bits = []
+                    s.skip.op.forEach((x) => bits.push("OP " + mmss(x.startTime) + "-" + mmss(x.endTime)))
+                    s.skip.ed.forEach((x) => bits.push("ED " + mmss(x.startTime) + "-" + mmss(x.endTime)))
+                    body += "<div class=\"fop-s\" style=\"padding:.4rem .6rem\">Skip times for episode " + ep + ": " + esc(bits.join("   ")) + "</div>"
+                }
+            }
+            const menu = "<div class=\"fop-menu\">" + body
+                + "<div class=\"fop-sep\"></div>"
+                + "<div class=\"fop-act\" data-fop-act=\"skip\">" + (settings.skip ? "Filling in missing skip times: on (click to turn off)" : "Filling in missing skip times: off (click to turn on)") + "</div>"
+                + "<div class=\"fop-act\" data-fop-act=\"hide\">Hide this button (turn it back on from the OP / ED tray icon)</div>"
+                + "</div>"
+            const dim = s.status === "nomal" || s.status === "error"
+            return CSS + "<div class=\"fop-btn" + (dim ? " fop-dim" : "") + "\" data-fop-act=\"menu\" title=\"Openings and endings\">" + ICON_NOTE + "<span>OP / ED</span></div>" + menu
         }
-        async function load(id, malId, episode) {
+
+        let lastSig = ""
+        let rendering = false
+        let renderStarted = 0
+        let renderAgain = false
+        let rowTries = 0
+        async function drawBar(force) {
+            const id = currentId()
+            if (!id) return
+            if (rendering && Date.now() - renderStarted > 5000) rendering = false
+            if (rendering) { renderAgain = true; return }
+            rendering = true
+            renderStarted = Date.now()
             try {
-                const data = await themes(malId)
-                let skip = null
-                try { skip = episode > 0 ? await aniskip(malId, episode) : null } catch (e) {}
-                const cur = view.get()
-                if (cur.id !== id) return
-                view.set(Object.assign({}, cur, { status: "ready", data: data, skip: skip, error: "" }))
+                const row = await soft(ctx.dom.queryOne(ROW), 3000)
+                if (row === TIMEOUT) return
+                if (!row) {
+                    if (rowTries < 25) { rowTries++; ctx.setTimeout(() => scheduleBar(0, false), 600) }
+                    return
+                }
+                rowTries = 0
+                let bar = await soft(ctx.dom.queryOne(BAR), 3000)
+                if (bar === TIMEOUT) return
+                if (!settings.button) {
+                    if (bar) { bar.remove(); lastSig = "" }
+                    return
+                }
+                ensure(id, null, 0)
+                const html = barHtml(id)
+                if (bar && !force && html === lastSig) return
+                lastSig = html
+                if (!bar) {
+                    bar = await ctx.dom.createElement("div")
+                    bar.setAttribute("data-fop-bar", "")
+                    row.append(bar)
+                }
+                bar.setInnerHTML(html)
             }
             catch (e) {
-                const cur = view.get()
-                if (cur.id !== id) return
-                view.set(Object.assign({}, cur, { status: "error", error: String(e && e.message ? e.message : e) }))
+                console.warn("Find OP and END: could not draw the button", e)
+            }
+            finally {
+                rendering = false
+                if (renderAgain) { renderAgain = false; ctx.setTimeout(() => drawBar(false), 150) }
+            }
+        }
+        let barTimer = null
+        function scheduleBar(delay, force) {
+            if (barTimer) return
+            barTimer = ctx.setTimeout(() => { barTimer = null; drawBar(!!force) }, delay)
+        }
+
+        // ------------------------------------------------------------ the page script (clicks are handled in the page, instantly)
+        function fopClient() {
+            var VERSION = "1"
+            if (window.__fopClient === VERSION) return
+            if (typeof window.__fopDispose === "function") { try { window.__fopDispose() } catch (e) {} }
+            window.__fopClient = VERSION
+            var counter = 0
+            function send(act, arg) {
+                var b = document.querySelector("[data-fop-bridge]")
+                if (!b) return
+                counter++
+                b.setAttribute("data-act", act)
+                b.setAttribute("data-arg", String(arg || ""))
+                b.setAttribute("data-seq", String(Date.now()) + "-" + counter)
+                b.click()
+            }
+            function closeMenus() {
+                Array.prototype.forEach.call(document.querySelectorAll("[data-fop-bar][data-open]"), function (e) { e.removeAttribute("data-open") })
+            }
+            function onClick(e) {
+                var t = e.target && e.target.closest ? e.target.closest("[data-fop-act]") : null
+                if (!t) {
+                    if (!(e.target && e.target.closest && e.target.closest("[data-fop-bar]"))) closeMenus()
+                    return
+                }
+                e.preventDefault()
+                e.stopPropagation()
+                var act = t.getAttribute("data-fop-act")
+                var arg = t.getAttribute("data-fop-arg") || ""
+                if (act === "menu") {
+                    var bar = t.closest("[data-fop-bar]")
+                    if (bar) { if (bar.hasAttribute("data-open")) bar.removeAttribute("data-open"); else bar.setAttribute("data-open", "") }
+                    return
+                }
+                if (act === "yt") { window.open(arg, "_blank", "noopener"); return }
+                if (act === "hide") closeMenus()
+                send(act, arg)
+            }
+            document.addEventListener("click", onClick, true)
+            window.__fopDispose = function () { document.removeEventListener("click", onClick, true); window.__fopClient = null }
+        }
+
+        let setupRunning = false
+        let setupStarted = 0
+        async function setup() {
+            if (setupRunning && Date.now() - setupStarted > 10000) setupRunning = false
+            if (setupRunning) return
+            setupRunning = true
+            setupStarted = Date.now()
+            try {
+                if (await soft(ctx.dom.queryOne(BRIDGE), 4000)) return
+                const bridge = await ctx.dom.createElement("div")
+                bridge.setAttribute("data-fop-bridge", "")
+                bridge.setCssText("display:none")
+                ctx.dom.asElement(bridge.id).addEventListener("click", async () => {
+                    try {
+                        const el = await ctx.dom.queryOne(BRIDGE)
+                        if (!el) return
+                        handle(String(await el.getAttribute("data-act")), String(await el.getAttribute("data-arg")))
+                    }
+                    catch (e) { console.warn("Find OP and END: could not handle a click", e) }
+                })
+                const script = await ctx.dom.createElement("script")
+                script.setProperty("text", "(" + String(fopClient) + ")()")
+            }
+            catch (e) { console.warn("Find OP and END: setup failed", e) }
+            finally { setupRunning = false }
+        }
+
+        function handle(act, arg) {
+            if (act === "retry") {
+                const id = Number(arg) || currentId()
+                const s = states[id]
+                if (s) { s.status = "loading"; s.error = ""; s.started = 0; themeCache[s.malId] = undefined; fetchAll(id); scheduleBar(0, true) }
+            }
+            else if (act === "skip") {
+                settings.skip = !settings.skip
+                saveSettings()
+                skipRef.setValue(settings.skip)
+                scheduleBar(0, true)
+                tray.update()
+            }
+            else if (act === "hide") {
+                settings.button = false
+                saveSettings()
+                buttonRef.setValue(false)
+                scheduleBar(0, true)
+                tray.update()
             }
         }
 
-        const inRanges = (theme, ep) => ep > 0 && theme.ranges.some((r) => ep >= r[0] && ep <= r[1])
-        const ytLink = (theme, anime) => "https://www.youtube.com/results?search_query=" + encodeURIComponent([anime, theme.title, theme.artist].filter((x) => x).join(" "))
-
-        function themeBlock(theme, ep, anime) {
-            const playing = inRanges(theme, ep)
-            const sub = [theme.artist, theme.ranges.length ? "eps " + theme.ranges.map((r) => r[0] === r[1] ? r[0] : r[0] + "-" + r[1]).join(", ") : ""].filter((x) => x).join("  -  ")
-            return tray.flex([
-                tray.stack([
-                    tray.flex([
-                        tray.badge(theme.label, { intent: playing ? "success" : "gray", size: "sm" }),
-                        tray.text(theme.title || "Unknown title", { style: { fontWeight: "600" } }),
-                    ], { gap: 2, style: { alignItems: "center", flexWrap: "wrap" } }),
-                    sub ? tray.text(sub, { style: { opacity: "0.6", fontSize: "0.75rem" } }) : tray.text("", {}),
-                ], { gap: 1 }),
-                tray.anchor({ text: "YouTube", href: ytLink(theme, view.get().title), target: "_blank" }),
-            ], { gap: 3, style: { alignItems: "center", justifyContent: "space-between" } })
-        }
-
+        // ------------------------------------------------------------ tray: settings and the same list
+        const tray = ctx.newTray({ iconUrl: ICON, withContent: true, width: "26rem", tooltipText: "Find OP and END" })
         const buttonRef = ctx.fieldRef(settings.button)
         const skipRef = ctx.fieldRef(settings.skip)
-        function withSettings(items) {
-            items.push(tray.div([], { style: { borderTop: "1px solid rgba(255,255,255,0.1)", marginTop: "0.25rem" } }))
-            items.push(tray.switch("Show the OP / ED button on anime pages", { fieldRef: buttonRef, onChange: "fop-button", side: "right" }))
-            items.push(tray.switch("Fill in missing skip times from AniSkip", { fieldRef: skipRef, onChange: "fop-skip", side: "right" }))
-            return tray.stack(items, { gap: 3 })
-        }
-
-        tray.render(() => {
-            const v = view.get()
-            const items = [tray.text("Openings and endings", { style: { fontWeight: "600", fontSize: "1rem" } })]
-            if (!v.id) {
-                items.push(tray.text("Play an episode, or press the OP/ED button on an anime page.", { style: { opacity: "0.6" } }))
-                return withSettings(items)
-            }
-            items.push(tray.text(v.title + (v.episode ? "  -  episode " + v.episode : ""), { style: { opacity: "0.8" } }))
-            if (v.status === "nomal") {
-                items.push(tray.text("AniList has no MyAnimeList id for this anime, so its songs can't be looked up.", { style: { color: "#f59e0b", fontSize: "0.8rem" } }))
-            }
-            else if (v.status === "loading") {
-                items.push(tray.text("Loading...", { style: { opacity: "0.6" } }))
-            }
-            else if (v.status === "error") {
-                items.push(tray.text("Could not load the songs: " + v.error, { style: { color: "#ef4444", fontSize: "0.8rem" } }))
-                items.push(tray.button("Try again", { onClick: "fop-retry", intent: "gray-subtle", size: "sm" }))
-            }
-            else if (v.data) {
-                if (v.skip && (v.skip.op.length || v.skip.ed.length)) {
-                    const bits = []
-                    v.skip.op.forEach((x, i) => bits.push("OP " + mmss(x.startTime) + "-" + mmss(x.endTime)))
-                    v.skip.ed.forEach((x, i) => bits.push("ED " + mmss(x.startTime) + "-" + mmss(x.endTime)))
-                    items.push(tray.text("Skip times for this episode: " + bits.join("   "), { style: { opacity: "0.7", fontSize: "0.75rem" } }))
-                }
-                else if (v.skip && v.episode) {
-                    items.push(tray.text("AniSkip has no skip times for episode " + v.episode + " of this anime, so no skip button can be added from it.", { style: { color: "#f59e0b", fontSize: "0.75rem" } }))
-                }
-                if (!v.data.op.length && !v.data.ed.length) items.push(tray.text("No openings or endings are listed for this anime.", { style: { opacity: "0.6" } }))
-                v.data.op.forEach((t) => items.push(themeBlock(t, v.episode, v.title)))
-                v.data.ed.forEach((t) => items.push(themeBlock(t, v.episode, v.title)))
-            }
-            return withSettings(items)
-        })
-        ctx.registerEventHandler("fop-retry", () => {
-            const v = view.get()
-            if (!v.malId) return
-            view.set(Object.assign({}, v, { status: "loading", error: "" }))
-            load(v.id, v.malId, v.episode)
-        })
-        ctx.effect(() => { tray.update() }, [view])
-
-        // ------------------------------------------------------------ anime page button
-        const button = ctx.action.newAnimePageButton({ label: "OP / ED", intent: "gray-subtle", tooltipText: "Show the openings and endings" })
-        button.onClick((event) => {
-            const cur = view.get()
-            setMedia(event.media, cur.id === event.media.id ? cur.episode : 0)
-            tray.open()
-        })
-        const applyButton = () => { if (settings.button) button.mount(); else button.unmount() }
-        applyButton()
-
         ctx.registerEventHandler("fop-button", (event) => {
             settings.button = !!(event && event.value !== undefined ? event.value : buttonRef.current)
             saveSettings()
-            applyButton()
+            lastSig = ""
+            scheduleBar(0, true)
         })
         ctx.registerEventHandler("fop-skip", (event) => {
             settings.skip = !!(event && event.value !== undefined ? event.value : skipRef.current)
             saveSettings()
+            scheduleBar(0, true)
         })
+        tray.render(() => {
+            cur.get()
+            const c = cur.get()
+            const items = [tray.text("Find OP and END", { style: { fontWeight: "600", fontSize: "1rem" } })]
+            const s = states[c.id || currentId()]
+            if (s && s.title) {
+                items.push(tray.text(s.title + (s.episode ? "  -  episode " + s.episode : ""), { style: { opacity: "0.8" } }))
+                if (s.status === "error") items.push(tray.text("Could not load the songs: " + s.error, { style: { color: "#ef4444", fontSize: "0.8rem" } }))
+                else if (s.status === "nomal") items.push(tray.text("No MyAnimeList id on AniList for this anime.", { style: { color: "#f59e0b", fontSize: "0.8rem" } }))
+                else if (s.status === "loading") items.push(tray.text("Loading...", { style: { opacity: "0.6" } }))
+                else if (s.data) {
+                    ;[].concat(s.data.op, s.data.ed).forEach((t) => {
+                        items.push(tray.flex([
+                            tray.badge(t.label, { intent: inRanges(t, s.episode) ? "success" : "gray", size: "sm" }),
+                            tray.text(t.title + (t.artist ? "  -  " + t.artist : ""), {}),
+                        ], { gap: 2, style: { alignItems: "center", flexWrap: "wrap" } }))
+                    })
+                }
+            }
+            else items.push(tray.text("Open an anime page and press the OP / ED button, or play an episode.", { style: { opacity: "0.6" } }))
+            items.push(tray.div([], { style: { borderTop: "1px solid rgba(255,255,255,0.1)", marginTop: "0.25rem" } }))
+            items.push(tray.switch("Show the OP / ED button on anime pages", { fieldRef: buttonRef, onChange: "fop-button", side: "right" }))
+            items.push(tray.switch("Fill in missing skip times from AniSkip", { fieldRef: skipRef, onChange: "fop-skip", side: "right" }))
+            return tray.stack(items, { gap: 3 })
+        })
+        ctx.effect(() => { tray.update() }, [cur])
+
+        // ------------------------------------------------------------ wiring
+        let stops = []
+        function observe() {
+            stops.forEach((stop) => { try { stop() } catch (e) {} })
+            stops = []
+            try { stops.push(ctx.dom.observe(ROW, () => scheduleBar(120, false))[0]) }
+            catch (e) { console.warn("Find OP and END: could not watch the page", e) }
+        }
+        ctx.screen.onNavigate((e) => {
+            const id = e.pathname === "/entry" ? Number(e.searchParams && e.searchParams.id) || 0 : 0
+            page.set({ pathname: e.pathname, id: id })
+            if (id) {
+                cur.set({ id: id, episode: (states[id] && states[id].episode) || 0, rev: cur.get().rev + 1 })
+                lastSig = ""
+                scheduleBar(300, true)
+                ctx.setTimeout(() => scheduleBar(0, true), 1500)
+            }
+        })
+        ctx.dom.onReady(async () => {
+            await setup()
+            observe()
+            try {
+                const s = ctx.screen.state().get()
+                page.set({ pathname: s.pathname, id: s.pathname === "/entry" ? Number(s.searchParams && s.searchParams.id) || 0 : 0 })
+            }
+            catch (e) {}
+            scheduleBar(300, true)
+        })
+        ctx.dom.onMainTabReady(async () => {
+            await setup()
+            rendering = false
+            lastSig = ""
+            observe()
+            scheduleBar(300, true)
+        })
+        // heal by itself if the page lost the bridge or a request got stuck
+        ctx.setInterval(async () => {
+            try {
+                if (rendering && Date.now() - renderStarted > 5000) rendering = false
+                const b = await soft(ctx.dom.queryOne(BRIDGE), 4000)
+                if (b !== TIMEOUT && !b) {
+                    await setup()
+                    observe()
+                    lastSig = ""
+                    if (currentId()) scheduleBar(200, true)
+                }
+                else if (currentId()) scheduleBar(0, false)
+            }
+            catch (e) {}
+        }, 6000)
 
         // ------------------------------------------------------------ playback
         ctx.videoCore.addEventListener("video-loaded", (event) => {
             const info = event && event.state && event.state.playbackInfo
-            if (!info) return
-            setMedia(info.media, info.episode && (info.episode.progressNumber || info.episode.episodeNumber))
+            if (!info || !info.media) return
+            const ep = info.episode && (info.episode.progressNumber || info.episode.episodeNumber)
+            const s = ensure(info.media.id, info.media, ep)
+            if (ep && s.malId && !s.skip) {
+                aniskip(s.malId, Number(ep)).then((r) => { s.skip = r; bump() }, () => {})
+            }
+            cur.set({ id: info.media.id, episode: Number(ep) || 0, rev: cur.get().rev + 1 })
             fillSkipData(info).catch((e) => console.log("Find OP and END: " + String(e && e.message ? e.message : e)))
         })
     })
