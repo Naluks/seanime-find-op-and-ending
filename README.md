@@ -74,6 +74,7 @@ Find OP and END adds an **OP / ED** button to every anime page with the songs of
 - Torrent chapters cannot be copied between sources: Seanime gives plugins no access to them.
 
 ## Changelog
+- **2.1.0** - The Songs database page now links every song to YouTube: the video itself when it was found, otherwise a YouTube search for the song. Links open in your browser.
 - **2.0.2** - The MyAnimeList page is now also read as plain text when its layout isn't the expected one. This fixes anime whose songs are on MyAnimeList but showed "No openings or endings are listed" (checked against the Tensei Slime 4th Season and Dawang Raoming 3 pages).
 
 - **2.0.1** - Fixed the Songs database sidebar icon showing as text.

@@ -533,6 +533,11 @@ function init() {
                 }
             }
             finally { linkRunning = false }
+            try {
+                const k = Object.keys(states).find((x) => states[x] === s)
+                if (k) dbSaveThemes({ id: Number(k), idMal: s.malId, title: { userPreferred: s.title } }, s.data)
+            }
+            catch (e) {}
         }
 
         // ------------------------------------------------------------ Open Anime Timestamps (backup for AniSkip)
@@ -845,7 +850,7 @@ function init() {
 
         // ------------------------------------------------------------ the page script (clicks are handled in the page, instantly)
         function fopClient() {
-            var VERSION = "2"
+            var VERSION = "3"
             if (window.__fopClient === VERSION) return
             if (typeof window.__fopDispose === "function") { try { window.__fopDispose() } catch (e) {} }
             window.__fopClient = VERSION
@@ -900,7 +905,19 @@ function init() {
                     send("fetched", q.id)
                 })
             }
-            var pollTimer = setInterval(poll, 300)
+            // links the plugin wants opened (the Songs database page cannot open links itself)
+            var lastOpen = ""
+            function pollOpen() {
+                var b = document.querySelector("[data-fop-bridge]")
+                if (!b) return
+                var u = b.getAttribute("data-open")
+                if (!u || u === lastOpen) return
+                lastOpen = u
+                b.removeAttribute("data-open")
+                if (/^https:\/\/www\.youtube\.com\//.test(u)) window.open(u, "_blank", "noopener")
+                lastOpen = ""
+            }
+            var pollTimer = setInterval(function () { poll(); pollOpen() }, 300)
             window.__fopDispose = function () { clearInterval(pollTimer); document.removeEventListener("click", onClick, true); window.__fopClient = null }
         }
 
@@ -1068,13 +1085,13 @@ function init() {
                 + "var q=document.getElementById('q').value.toLowerCase();var h='';"
                 + "D.forEach(function(a){var hay=(a.title+' '+a.themes.map(function(t){return t.title+' '+t.artist}).join(' ')).toLowerCase();if(q&&hay.indexOf(q)<0)return;"
                 + "h+='<details data-id=\"'+a.id+'\"'+(open[a.id]?' open':'')+'><summary>'+esc(a.title)+' <small>'+a.themes.length+' songs, '+a.eps.length+' episodes</small></summary>';"
-                + "if(a.themes.length){h+='<h3>Songs</h3>';a.themes.forEach(function(t){h+='<div class=\"row\"><span class=\"tag\">'+esc(t.label)+'</span><span>'+esc(t.title)+(t.artist?' <span class=\"dim\">- '+esc(t.artist)+'</span>':'')+'</span>'+(t.link?'<a href=\"'+esc(t.link)+'\" target=\"_blank\">video</a>':'')+'</div>';});}"
+                + "if(a.themes.length){h+='<h3>Songs</h3>';a.themes.forEach(function(t){h+='<div class=\"row\"><span class=\"tag\">'+esc(t.label)+'</span><span>'+esc(t.title)+(t.artist?' <span class=\"dim\">- '+esc(t.artist)+'</span>':'')+'</span>'+'<a href=\"#\" data-yt=\"'+esc(t.link||(\'https://www.youtube.com/results?search_query=\'+encodeURIComponent(t.title+\' \'+(t.artist||\'\')+\' \'+a.title)))+'\">'+(t.link?'YouTube video':'Search on YouTube')+'</a>'+'</div>';});}"
                 + "if(a.eps.length){h+='<h3>Skip times per episode</h3>';a.eps.forEach(function(e){var p=[];if(e.op)p.push('OP '+mm(e.op.startTime)+' - '+mm(e.op.endTime));if(e.ed)p.push('ED '+mm(e.ed.startTime)+' - '+mm(e.ed.endTime));"
                 + "var src=(e.op||e.ed);h+='<div class=\"row\"><span class=\"tag\">Ep '+esc(e.n)+'</span><span>'+p.join('  |  ')+'</span><span class=\"dim\">'+esc(src.source)+' - contributed by '+esc(src.by)+' - '+when(src.at)+'</span></div>';});}"
                 + "h+='<button data-rm=\"'+a.id+'\">Remove from database</button></details>';});"
                 + "o.innerHTML=h||'<div class=\"dim\">No match.</div>';}"
                 + "document.getElementById('out').addEventListener('toggle',function(e){var d=e.target;if(d.dataset&&d.dataset.id)open[d.dataset.id]=d.open;},true);"
-                + "document.getElementById('out').addEventListener('click',function(e){var b=e.target.closest('[data-rm]');if(b){if(b.dataset.sure==='1'){window.webview.send('sdb:remove',{id:Number(b.dataset.rm)});}else{b.dataset.sure='1';b.textContent='Click again to remove';}}});"
+                + "document.getElementById('out').addEventListener('click',function(e){var y=e.target.closest('[data-yt]');if(y){e.preventDefault();window.webview.send('sdb:open',{url:y.getAttribute('data-yt')});return;}var b=e.target.closest('[data-rm]');if(b){if(b.dataset.sure==='1'){window.webview.send('sdb:remove',{id:Number(b.dataset.rm)});}else{b.dataset.sure='1';b.textContent='Click again to remove';}}});"
                 + "document.getElementById('q').addEventListener('input',draw);"
                 + "window.webview.on('sdb:data',function(d){D=d;draw();});window.webview.send('sdb:ready',{});"
                 + "</script></body></html>"
@@ -1092,6 +1109,12 @@ function init() {
             pageState.set(list)
         }
         wv.channel.on("sdb:ready", () => pushPage())
+        wv.channel.on("sdb:open", async (p) => {
+            const url = clean(p && p.url)
+            if (!/^https:\/\/www\.youtube\.com\//.test(url)) return
+            const b = await soft(ctx.dom.queryOne(BRIDGE), 3000)
+            if (b && b !== TIMEOUT) b.setAttribute("data-open", url)
+        })
         wv.channel.on("sdb:remove", (p) => {
             const d = dbRead()
             delete d.anime[String(p && p.id)]
