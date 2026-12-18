@@ -250,8 +250,37 @@ function init() {
             }
             return out
         }
+        // Same list read from the page's plain text, for when the markup is not what parseMalPage expects
+        function parseMalText(html) {
+            const out = { op: [], ed: [] }
+            const text = decode(clean(html).replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ")
+            const oi = text.search(/Opening Theme/i)
+            const ei = text.search(/Ending Theme/i)
+            if (oi < 0 && ei < 0) return out
+            const seg = (from, to) => {
+                if (from < 0) return ""
+                let end = to > from ? to : from + 3500
+                const stop = text.slice(from + 14).search(/\b(Reviews|Recommendations|Statistics|Characters|Staff|Episodes|Related Anime|Streaming|Edit|Information)\b/)
+                if (stop > -1 && from + 14 + stop < end) end = from + 14 + stop
+                return text.slice(from + 13, end)
+            }
+            const parse = (segment, kind) => {
+                const re = /(?:\d+\s*:\s*)?"[^"]+"(?:\s*by\s+[^"]*?)?(?=\s+\d+\s*:\s*"|\s+"[^"]+"\s*by\s|$)/g
+                let m
+                while ((m = re.exec(segment)) !== null) {
+                    const line = m[0].replace(/^\d+\s*:\s*/, "").trim()
+                    if (line.length > 3) out[kind].push(parseTheme(line, out[kind].length, kind))
+                    if (re.lastIndex === m.index) re.lastIndex++
+                }
+            }
+            parse(seg(oi, ei > oi ? ei : -1), "op")
+            parse(seg(ei, -1), "ed")
+            return out
+        }
         async function fromMalPage(malId) {
-            return parseMalPage(await getText("https://myanimelist.net/anime/" + malId, "MyAnimeList"))
+            const html = await getText("https://myanimelist.net/anime/" + malId, "MyAnimeList")
+            const got = parseMalPage(html)
+            return hasSongs(got) ? got : parseMalText(html)
         }
         // the first source that answers with songs wins; if none does, the problems of all of them are reported
         function firstUseful(tasks) {
