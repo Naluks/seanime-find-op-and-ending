@@ -1,43 +1,91 @@
 # Find OP and END
 
-A Seanime plugin about openings and endings.
+> Every opening and ending of an anime, with songs, videos and skip times.
+
+Find OP and END adds an **OP / ED** button to every anime page with the songs of the anime, fills in missing opening and ending skip times while you watch, and keeps what it finds in a **Songs database** page of its own.
+
+| | |
+| --- | --- |
+| **ID** | `find-op-and-end` |
+| **Author** | Naluks |
+| **Language** | Multi-language, written in JavaScript |
+| **Manifest URL** | `https://raw.githubusercontent.com/Naluks/seanime-find-op-and-ending/main/find-op-and-end.json` |
+| **Website** | https://github.com/Naluks/seanime-find-op-and-ending |
 
 ## Features
-- **OP / ED button.** An **OP / ED** button on every anime page, in the same style as Sequel Alert's button. Its menu lists all openings and endings of the anime, always labelled OP 1, OP 2, ED 1, ED 2... Each row shows the song, the artist, the episodes it is used in, and a link (click the row) that opens a video of the song. It is the AnimeThemes video when there is one, otherwise the first YouTube result that looks like the song (full episodes are skipped); until that is found, or when nothing fits, the link searches YouTube instead. The menu has no settings; those are in the tray.
-- **Skip times.** When you play an episode and Seanime has no opening or ending to skip, the plugin looks the times up on AniSkip and, if AniSkip has none, on Open Anime Timestamps (jonbarrow/open-anime-timestamps), and gives them to the player so the skip button appears. Chapters already in the file are kept. Seanime only builds chapter marks from skip times when the file has no chapters of its own.
-- **Songs database.** A page in the sidebar ("Songs database") with every anime you have watched or opened: its songs (OP 1, ED 1...) and, per episode, the OP / ED times, where they came from and who contributed them ("contributed by <name>"). Anime are collapsible, there is a search box, and each anime can be removed. It is filled automatically: songs when a list loads, times when you play an episode (from the file's chapters, Seanime's own skip data, AniSkip or Open Anime Timestamps). When every other source has nothing for an episode, the times saved here are used, unless the saved video length differs by more than 6 seconds. Everything is stored on your computer; sharing between users is not built yet.
-- **More song sources.** AnimeThemes is also asked by AniList id and by searching the title and alternative titles, and anitousen uses the alternative titles too. Video links are looked up on YouTube and on Piped at the same time; when none can be reached the menu says so.
-- **Tray icon.** The same list, the two switches (show the OP / ED button, fill in missing skip times) and the name shown as "contributed by" (empty = your AniList name).
+
+### On the anime page
+- An **OP / ED** button, in the same style as Sequel Alert's, opens a menu of every opening and ending, always labelled OP 1, OP 2, ED 1, ED 2... Each row shows the song, the artist, the episodes it is used in and a link that opens a video of the song (the AnimeThemes video, or the first YouTube / Piped result that looks like the song; full episodes are skipped). When no video is found the link searches YouTube and the menu says why.
+
+### While you watch
+- When Seanime has no opening or ending to skip, the plugin looks the times up on AniSkip, then Open Anime Timestamps, then your own Songs database, and gives them to the player so the skip button appears. Chapters already in the file are kept.
+
+### Songs database page
+- A sidebar page listing every anime you have watched or opened: its songs and, per episode, the OP / ED times, where they came from and "contributed by <name>". Collapsible, searchable, with a remove button per anime. Stored on your computer; sharing between users is not built yet.
+
+### Tray icon
+- The same list, switches to show the OP / ED button and to fill in missing skip times, and the name used for "contributed by" (empty = your AniList name).
 
 ## Requirements
-- Seanime 3.x with plugins enabled.
-- The anime must have a MyAnimeList id on AniList (most do).
+
+- **Seanime 3.x** with plugin support.
+- An anime with a **MyAnimeList id** on AniList (most have one).
+
+## Recommended companions
+
+- [Sequel Alert](https://github.com/Naluks/seanime-sequel-alert): the same button style on the anime page.
+
+## Installation
+
+1. In Seanime, open **Extensions**.
+2. Click **Add extension** and paste this manifest URL:
+
+   ```
+   https://raw.githubusercontent.com/Naluks/seanime-find-op-and-ending/main/find-op-and-end.json
+   ```
+
+3. Click **Find**, then **Install**.
+4. Open the plugin's permission prompt and **grant every permission** it lists.
+5. Reload the page (**Ctrl+R**) so the plugin starts.
+
+**Updating:** if a new version is not picked up, remove the plugin, add it again with the same URL, reload and grant the permissions again.
 
 ## Permissions
-- **Playback**: to see which episode is playing and to set the skip times.
-- **Storage**: to remember the song lists for a week, your settings and the Songs database.
-- **Database**: only to read your AniList username for the "contributed by" name.
-- **AniList**: to read the MyAnimeList id of the anime page you are on.
-- **Network**: `api.aniskip.com` (skip times), `api.jikan.moe` (songs from MyAnimeList) and `api.animethemes.moe`, `myanimelist.net` and `anitousen.com` (backups for the songs), `www.youtube.com`, `pipedapi.kavin.rocks` and `api.piped.private.coffee` (to find the video of each song) and `raw.githubusercontent.com` (the Open Anime Timestamps file). Nothing else.
-- **Unsafe: page script.** A small script runs on the page so the button and its menu react on the first click, like Sequel Alert's.
 
-## Install
-In Seanime open **Extensions**, choose **Add extension** and paste:
+| Permission | Why it is needed |
+| --- | --- |
+| `playback` | Sees which episode is playing and sets the skip times. |
+| `storage` | Remembers song lists for a week, your settings and the Songs database. |
+| `anilist` | Reads the MyAnimeList id of the anime you are on. |
+| `database` | Reads your AniList username for "contributed by". |
+| Network | `api.aniskip.com`, `api.jikan.moe`, `api.animethemes.moe`, `myanimelist.net`, `anitousen.com` (songs and skip times), `www.youtube.com`, `pipedapi.kavin.rocks`, `api.piped.private.coffee` (song videos), `raw.githubusercontent.com` (Open Anime Timestamps file). Nothing else. |
+| `dom-script-manipulation` (unsafe flag) | Runs a small script on the page so the button and its menu react on the first click. |
 
-`https://raw.githubusercontent.com/Naluks/seanime-find-op-and-ending/main/find-op-and-end.json`
+## How to use it
 
-Then grant the permissions and reload with Ctrl+R.
+1. Open an anime page and press **OP / ED**.
+2. Play an episode: missing skip times are filled in automatically and saved.
+3. Open **Songs database** in the sidebar to browse everything saved.
+
+## Good to know
+
+- Sources can be blocked on some networks; the plugin tries several in parallel and the first with songs wins.
+- Saved times are only used when the stored video length is within 6 seconds of the current one.
+- Torrent chapters cannot be copied between sources: Seanime gives plugins no access to them.
 
 ## Changelog
+
 - **2.0.1** - Fixed the Songs database sidebar icon showing as text.
-- **2.0.0** - New Songs database page (songs and per-episode skip times saved locally with "contributed by", used as the last fallback for skip times). More song sources (AnimeThemes by AniList id and by title, alternative titles). Video links also use Piped, and the menu shows why a link could not be found. New permission scope: Database (username only). Reload and grant the permissions again.
-- **1.5.0** - Much faster song lists: plain and browser-like connections are tried at the same time, the first source that answers wins, and anitousen only starts a few seconds later. Each song now opens a video of the song (AnimeThemes video, or the first YouTube result that looks like the song, skipping full episodes) instead of a search page.
-- **1.4.0** - Skip times: Open Anime Timestamps is used when AniSkip has none (its opening end is assumed to be 90 seconds after it starts, because the data has no end time). Songs: anitousen.com is the last backup, found by searching the anime's title.
-- **1.3.1** - Songs also come from the MyAnimeList page itself when Jikan and AnimeThemes can't be reached, and the first source that answers with songs wins instead of waiting for all of them.
-- **1.3.0** - The menu no longer has options (they are only in the tray). Songs: Jikan and AnimeThemes are asked at the same time, and when the plugin's own connection fails the page makes the request itself, which fixes "took too long" errors on connections where the plugin is blocked.
-- **1.2.0** - The OP / ED button now looks and works like Sequel Alert's (a menu on the anime page) and can be hidden. Songs now fall back to AnimeThemes when Jikan fails, requests try a plain connection first and end with an error instead of loading forever, and the skip-time lookup no longer waits forever for the player.
-- **1.1.0** - New icon. The tray now has two switches: show the OP / ED button on anime pages, and fill in missing skip times. Requests that never answer now end with an error message instead of "Loading..." forever. The tray says when AniSkip has no skip times for the episode.
-- **1.0.0** - First version: AniSkip skip times when missing, and the OP / ED list with songs and YouTube links.
+- **2.0.0** - Songs database page (saved locally, with "contributed by", used as the last fallback for skip times). More song sources (AnimeThemes by AniList id and title, alternative titles). Video links also use Piped. New permission: Database (username only). Reload and grant the permissions again.
+- **1.5.0** - Faster song lists; each song opens a video instead of a search page.
+- **1.4.0** - Open Anime Timestamps as a skip-time backup; anitousen.com as the last song backup.
+- **1.3.0 - 1.3.1** - Menu options moved to the tray; more song fallbacks.
+- **1.2.0** - OP / ED button in Sequel Alert's style.
+- **1.0.0** - First version.
 
 ## More plugins by Naluks
+
 See https://github.com/Naluks
+
+---
+Made by [Naluks](https://github.com/Naluks). Found a bug or have an idea? [Open an issue](https://github.com/Naluks/seanime-find-op-and-ending/issues).
