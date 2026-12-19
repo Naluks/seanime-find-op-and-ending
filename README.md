@@ -70,7 +70,7 @@ Open **Songs database** in the sidebar and expand **Community sharing**. Everyth
 | `storage` | Remembers song lists for a week, your settings and the Songs database. |
 | `anilist` | Reads the MyAnimeList id of the anime you are on. |
 | `database` | Reads your AniList username for "contributed by". |
-| Network | `api.aniskip.com`, `api.jikan.moe`, `api.animethemes.moe`, `myanimelist.net`, `anitousen.com` (songs and skip times), `www.youtube.com`, `pipedapi.kavin.rocks`, `api.piped.private.coffee` (song videos), `raw.githubusercontent.com` (Open Anime Timestamps file), `ycqkuszusmaivnjydocw.supabase.co` (the community database, only used with the sharing options). Nothing else. |
+| Network | `api.aniskip.com`, `api.jikan.moe`, `api.animethemes.moe`, `myanimelist.net`, `anitousen.com`, `anison.online` (songs and skip times), `www.youtube.com`, `pipedapi.kavin.rocks`, `api.piped.private.coffee` (song videos), `raw.githubusercontent.com` (Open Anime Timestamps file), `ycqkuszusmaivnjydocw.supabase.co` (the community database, only used with the sharing options). Nothing else. |
 | `dom-script-manipulation` (unsafe flag) | Runs a small script on the page so the button and its menu react on the first click. |
 
 ## How to use it
@@ -86,6 +86,7 @@ Open **Songs database** in the sidebar and expand **Community sharing**. Everyth
 - Torrent chapters cannot be copied between sources: Seanime gives plugins no access to them.
 
 ## Changelog
+- **2.5.0** - New song source anison.online. Every song source is now asked at the same time, in this order: MyAnimeList, Jikan, AnimeThemes, anitousen, anison.online. The fullest list wins; on a tie the earlier source wins. Titles are searched in English, romaji and Japanese, and also without "Part 1 & 2" wording. The menu lists the sources that had no answer. Needs the new anison.online permission (re-grant after updating).
 - **2.4.0** - The YouTube search for a song is now `<anime> <song> - <artist>`, using a short name for the anime when AniList lists one (e.g. "Tensura 4"). New tray switch "Keep the anime name in a song's YouTube search" (on by default); off searches only `<song> - <artist>`. Applies to the OP / ED menu, the video look-up and the Songs database page.
 - **2.3.3** - Fixed the "panic in async job" crash when opening the OP / ED menu: the community-songs fallback and the fuller-list check were rewritten without the code pattern that crashed Seanime's script engine. The fuller-list check now asks both Jikan and the MyAnimeList page, and the menu says when one of them could not be reached.
 - **2.3.2** - Fixed the crash on the OP / ED button that came with 2.3.1. Song lists are complete again: after the first source answers, the MyAnimeList page is checked once more and used when it lists more songs (some sources only knew part of a show, e.g. Tensura Season 4). While you watch, the songs and their video links are looked up quietly in the background a few seconds after the episode starts, one request at a time, so playback is not affected.

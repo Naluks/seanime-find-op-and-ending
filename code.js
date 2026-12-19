@@ -32,7 +32,7 @@ function init() {
         }
         const namesOf = (media) => {
             const t = (media && media.title) || {}
-            return [t.english, t.romaji, t.userPreferred].concat((media && media.synonyms) || []).map(clean).filter((x, i, a) => x && a.indexOf(x) === i).slice(0, 12)
+            return [t.english, t.romaji, t.userPreferred, t.native].concat((media && media.synonyms) || []).map(clean).filter((x, i, a) => x && a.indexOf(x) === i).slice(0, 12)
         }
         const readStore = (key, fallback) => {
             try {
@@ -338,6 +338,74 @@ function init() {
             return out
         }
         const anitousenGet = (url, what) => getText(url, what)
+        // anison.online: search the songs by title, open the best matching anime page, read its Opening / Ending entries
+        const ANISON = "https://anison.online/en/"
+        const plainText = (html) => clean(html).replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ")
+            .replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|li|h\d|tr|section|a|span|td|th|ul|ol)>/gi, "\n").replace(/<[^>]+>/g, "")
+            .replace(/&amp;/g, "&").replace(/&quot;/g, "\"").replace(/&#0?39;|&apos;/g, "'").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+        // the names to search with: every title (English, romaji, Japanese, synonyms) and the same without "Part 1 & 2" / "Cour" wording
+        function searchNames(names) {
+            const out = []
+            ;(names || []).forEach((n) => {
+                const base = clean(n)
+                const cut = base.replace(/\b(part|cour)\s*\d+(\s*(&|and|-)\s*\d+)?/gi, " ").replace(/\s+/g, " ").trim()
+                ;[base, cut].forEach((x) => { if (x && out.indexOf(x) < 0) out.push(x) })
+            })
+            return out
+        }
+        // how well a title found on a site matches a name we know (1 = all words / the exact Japanese text)
+        function nameHit(name, found) {
+            const w = words(name)
+            if (!w.length) return clean(found).indexOf(clean(name)) > -1 || clean(name).indexOf(clean(found)) > -1 ? 1 : 0
+            const f = words(found)
+            return f.join("").indexOf(w.join("")) > -1 ? 1 : w.filter((x) => f.indexOf(x) > -1).length / w.length
+        }
+        function parseAnison(html) {
+            const lines = plainText(html).split("\n").map((x) => x.replace(/\s+/g, " ").trim()).filter((x) => x)
+            const out = { op: [], ed: [] }
+            const seen = {}
+            for (let i = 0; i < lines.length - 1; i++) {
+                const role = /^(Opening|Ending)$/i.exec(lines[i])
+                if (!role) continue
+                let j = i + 1
+                const title = lines[j]
+                if (!title || /^(Opening|Ending|Insert|Theme)$/i.test(title) || /^\d+ BPM$/i.test(title)) continue
+                j++
+                while (j < lines.length && /^\d+ BPM$/i.test(lines[j])) j++
+                const artist = lines[j] && !/^(Opening|Ending|Insert|Theme|YouTube)$/i.test(lines[j]) && lines[j].length < 80 ? lines[j] : ""
+                const kind = role[1].toLowerCase() === "opening" ? "op" : "ed"
+                const key = kind + "|" + title.toLowerCase()
+                if (seen[key]) continue
+                seen[key] = true
+                out[kind].push({ label: (kind === "op" ? "OP " : "ED ") + (out[kind].length + 1), title: title, artist: artist, link: "", ranges: [] })
+            }
+            return out
+        }
+        async function fromAnison(names) {
+            const tried = []
+            for (const name of searchNames(names).slice(0, 4)) {
+                const html = await getText(ANISON + "song?search_text=" + encodeURIComponent(name) + "&bpm=0", "Anison")
+                const found = {}
+                const re = /<a[^>]+href="(?:https?:\/\/anison\.online)?\/en\/anime\/(\d+)"[^>]*>([^<]{2,200})<\/a>/gi
+                let m
+                while ((m = re.exec(html))) {
+                    const text = clean(m[2]).trim()
+                    if (!text || text.indexOf("/en/anime/") === 0) continue
+                    found[m[1]] = found[m[1]] || text
+                }
+                let best = null
+                Object.keys(found).forEach((id) => {
+                    const hit = Math.max.apply(null, (names || []).map((n) => nameHit(n, found[id])).concat([0]))
+                    if (!best || hit > best.hit) best = { id: id, hit: hit }
+                })
+                tried.push(name)
+                if (best && best.hit >= 0.7) {
+                    const got = parseAnison(await getText(ANISON + "anime/" + best.id, "Anison"))
+                    if (got.op.length || got.ed.length) return got
+                }
+            }
+            throw new Error("anison.online has no page for " + (tried.join(" / ") || "this anime"))
+        }
         async function fromAnitousen(names) {
             const tried = []
             for (const name of (names || []).slice(0, 2)) {
@@ -448,37 +516,39 @@ function init() {
         const themeCache = {}
         async function themes(malId, names, anilistId) {
             if (themeCache[malId]) return themeCache[malId]
-            const saved = readStore("themes3-" + malId, null)
+            const saved = readStore("themes4-" + malId, null)
             if (saved && saved.at && Date.now() - saved.at < 7 * 24 * 3600 * 1000) {
                 themeCache[malId] = saved.data
                 return saved.data
             }
-            // anitousen is the last backup: it starts a few seconds later, so it only runs when the others are slow or have nothing
-            const late = new Promise((resolve) => ctx.setTimeout(resolve, 3000)).then(() => fromAnitousen(names))
-            const data = await firstUseful([fromJikan(malId), fromAnimeThemes(malId, anilistId, names), fromMalPage(malId), late])
-            if (data.op.length || data.ed.length) {
-                themeCache[malId] = data
-                writeStore("themes3-" + malId, { at: Date.now(), data: data })
+            // every source is asked at the same time, in this order: MyAnimeList, Jikan, AnimeThemes, anitousen, anison.online.
+            // The fullest list wins; when two lists are equally full the earlier source in that order wins.
+            const got = await collectAll([fromMalPage(malId), fromJikan(malId), fromAnimeThemes(malId, anilistId, names), fromAnitousen(names), fromAnison(names)], 7000)
+            let data = null
+            got.out.forEach((x) => { if (x && songCount(x) > songCount(data)) data = x })
+            if (!data) {
+                const empty = got.out.filter((x) => x)[0]
+                if (empty) return empty
+                throw new Error(got.notes.filter((x) => x).join(" | ") || "no answer")
             }
-            return data
+            const note = got.notes.filter((x) => x).join("; ")
+            const result = { op: data.op, ed: data.ed, full: true, note: note }
+            themeCache[malId] = result
+            writeStore("themes4-" + malId, { at: Date.now(), data: result })
+            return result
         }
-        // The steps around themes() are plain promise chains (no try / catch inside async code), kept simple on purpose:
-        //  1. the first source to answer can know only part of a long or split show, so Jikan and the MyAnimeList page are
-        //     asked once more (briefly) and the fullest list is used;
-        //  2. when nothing at all was found, songs another user shared are used.
+        // Plain promise chains around themes() (no try / catch inside async code): kept simple on purpose.
         const songCount = (d) => (d ? d.op.length + d.ed.length : 0)
         const timeoutAfter = (ms) => new Promise((resolve) => ctx.setTimeout(() => resolve(null), ms))
-        const orNull = (p, label, notes) => p.then((x) => x, (e) => { notes.push(label + ": " + clean(e && e.message).slice(0, 80)); return null })
-        function improve(malId, data) {
-            if (data.full) return Promise.resolve(data)
+        // asks every source; the answers are in the order of the sources (null when one failed or was too slow), with a note for each problem
+        function collectAll(tasks, ms) {
+            const names = ["MyAnimeList", "Jikan", "AnimeThemes", "anitousen", "anison.online"]
+            const out = tasks.map(() => null)
             const notes = []
-            return Promise.race([Promise.all([orNull(fromJikan(malId), "Jikan", notes), orNull(fromMalPage(malId), "MyAnimeList", notes)]), timeoutAfter(5000)]).then((got) => {
-                let best = data
-                ;(got || []).forEach((x) => { if (x && songCount(x) > songCount(best)) best = x })
-                const out = { op: best.op, ed: best.ed, full: true, note: got ? notes.join("; ") : "the other sources were too slow" }
-                themeCache[malId] = out
-                writeStore("themes3-" + malId, { at: Date.now(), data: out })
-                return out
+            const waits = tasks.map((t, i) => t.then((v) => { out[i] = v }, (e) => { notes.push(names[i] + ": " + clean(e && e.message).slice(0, 90)) }))
+            return Promise.race([Promise.all(waits), timeoutAfter(ms)]).then((done) => {
+                if (done === null) notes.push("the slower sources were left out after " + Math.round(ms / 1000) + "s")
+                return { out: out.slice(), notes: notes.slice() }
             })
         }
         function sharedOr(anilistId, fallback) {
@@ -487,7 +557,7 @@ function init() {
         }
         function themesFull(malId, names, anilistId) {
             return themes(malId, names, anilistId).then(
-                (data) => (songCount(data) ? improve(malId, data) : sharedOr(anilistId, () => data)),
+                (data) => (songCount(data) ? data : sharedOr(anilistId, () => data)),
                 (err) => sharedOr(anilistId, () => Promise.reject(err))
             )
         }
@@ -1000,7 +1070,7 @@ function init() {
                 s.data.ed.forEach((t) => rows.push(one(t)))
                 if (s.linkProblem && rows.length && !rows.some((r) => r.indexOf("Open the video") > -1)) rows.push("<div class=\"fop-s\" style=\"padding:.4rem .6rem\">Could not look the videos up (" + esc(s.linkProblem.slice(0, 160)) + "), so the rows open a YouTube search.</div>")
                 body = rows.length ? rows.join("") : "<div class=\"fop-s\" style=\"padding:.6rem\">No openings or endings are listed for this anime.</div>"
-                if (rows.length && s.data && s.data.note) body += "<div class=\"fop-s\" style=\"padding:.4rem .6rem\">Checked again for a fuller list, but: " + esc(String(s.data.note).slice(0, 200)) + "</div>"
+                if (rows.length && s.data && s.data.note) body += "<div class=\"fop-s\" style=\"padding:.4rem .6rem\">Sources with no answer: " + esc(String(s.data.note).slice(0, 200)) + "</div>"
                 if (s.skip && (s.skip.op.length || s.skip.ed.length)) {
                     const bits = []
                     s.skip.op.forEach((x) => bits.push("OP " + mmss(x.startTime) + "-" + mmss(x.endTime)))
