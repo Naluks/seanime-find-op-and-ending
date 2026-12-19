@@ -52,6 +52,7 @@ function init() {
             keyOp: clean(saved.keyOp) || "o",  // hotkey that marks the opening
             keyEd: clean(saved.keyEd) || "u",  // hotkey that marks the ending
             keepAnime: saved.keepAnime !== false, // put the anime name in the YouTube search for a song
+            src: Object.assign({ mal: true, jikan: true, animethemes: true, anitousen: true, anison: true }, saved.src || {}), // song sites that are searched
         }
         const saveSettings = () => writeStore("settings", settings)
 
@@ -284,7 +285,8 @@ function init() {
         async function fromMalPage(malId) {
             const html = await getText("https://myanimelist.net/anime/" + malId, "MyAnimeList")
             const got = parseMalPage(html)
-            return hasSongs(got) ? got : parseMalText(html)
+            const text = parseMalText(html)
+            return text.op.length + text.ed.length > got.op.length + got.ed.length ? text : got
         }
         // the first source that answers with songs wins; if none does, the problems of all of them are reported
         function firstUseful(tasks) {
@@ -521,18 +523,27 @@ function init() {
                 themeCache[malId] = saved.data
                 return saved.data
             }
-            // every source is asked at the same time, in this order: MyAnimeList, Jikan, AnimeThemes, anitousen, anison.online.
+            // every ticked source is asked at the same time, in this order: MyAnimeList, Jikan, AnimeThemes, anitousen, anison.online.
             // The fullest list wins; when two lists are equally full the earlier source in that order wins.
-            const got = await collectAll([fromMalPage(malId), fromJikan(malId), fromAnimeThemes(malId, anilistId, names), fromAnitousen(names), fromAnison(names)], 7000)
+            const all = [
+                { key: "mal", name: "MyAnimeList", run: () => fromMalPage(malId) },
+                { key: "jikan", name: "Jikan", run: () => fromJikan(malId) },
+                { key: "animethemes", name: "AnimeThemes", run: () => fromAnimeThemes(malId, anilistId, names) },
+                { key: "anitousen", name: "anitousen", run: () => fromAnitousen(names) },
+                { key: "anison", name: "anison.online", run: () => fromAnison(names) },
+            ]
+            const active = all.filter((x) => settings.src[x.key])
+            if (!active.length) throw new Error("every song site is switched off in the tray")
+            const got = await collectAll(active.map((x) => x.run()), 7000, active.map((x) => x.name))
             let data = null
             got.out.forEach((x) => { if (x && songCount(x) > songCount(data)) data = x })
+            const report = got.report.concat(all.filter((x) => !settings.src[x.key]).map((x) => ({ name: x.name, state: "off" })))
             if (!data) {
                 const empty = got.out.filter((x) => x)[0]
-                if (empty) return empty
+                if (empty) return { op: [], ed: [], report: report }
                 throw new Error(got.notes.filter((x) => x).join(" | ") || "no answer")
             }
-            const note = got.notes.filter((x) => x).join("; ")
-            const result = { op: data.op, ed: data.ed, full: true, note: note }
+            const result = { op: data.op, ed: data.ed, full: true, report: report }
             themeCache[malId] = result
             writeStore("themes4-" + malId, { at: Date.now(), data: result })
             return result
@@ -541,15 +552,19 @@ function init() {
         const songCount = (d) => (d ? d.op.length + d.ed.length : 0)
         const timeoutAfter = (ms) => new Promise((resolve) => ctx.setTimeout(() => resolve(null), ms))
         // asks every source; the answers are in the order of the sources (null when one failed or was too slow), with a note for each problem
-        function collectAll(tasks, ms) {
-            const names = ["MyAnimeList", "Jikan", "AnimeThemes", "anitousen", "anison.online"]
+        function collectAll(tasks, ms, names) {
             const out = tasks.map(() => null)
             const notes = []
-            const waits = tasks.map((t, i) => t.then((v) => { out[i] = v }, (e) => { notes.push(names[i] + ": " + clean(e && e.message).slice(0, 90)) }))
-            return Promise.race([Promise.all(waits), timeoutAfter(ms)]).then((done) => {
-                if (done === null) notes.push("the slower sources were left out after " + Math.round(ms / 1000) + "s")
-                return { out: out.slice(), notes: notes.slice() }
-            })
+            const report = names.map((n) => ({ name: n, state: "too slow" }))
+            const waits = tasks.map((t, i) => t.then((v) => {
+                out[i] = v
+                report[i] = { name: names[i], state: songCount(v) ? songCount(v) + " songs" : "nothing listed" }
+            }, (e) => {
+                const msg = clean(e && e.message).slice(0, 90)
+                notes.push(names[i] + ": " + msg)
+                report[i] = { name: names[i], state: "failed: " + msg }
+            }))
+            return Promise.race([Promise.all(waits), timeoutAfter(ms)]).then(() => ({ out: out.slice(), notes: notes.slice(), report: report.map((r) => ({ name: r.name, state: r.state })) }))
         }
         function sharedOr(anilistId, fallback) {
             if (!share.useShared || !anilistId) return fallback()
@@ -1070,7 +1085,7 @@ function init() {
                 s.data.ed.forEach((t) => rows.push(one(t)))
                 if (s.linkProblem && rows.length && !rows.some((r) => r.indexOf("Open the video") > -1)) rows.push("<div class=\"fop-s\" style=\"padding:.4rem .6rem\">Could not look the videos up (" + esc(s.linkProblem.slice(0, 160)) + "), so the rows open a YouTube search.</div>")
                 body = rows.length ? rows.join("") : "<div class=\"fop-s\" style=\"padding:.6rem\">No openings or endings are listed for this anime.</div>"
-                if (rows.length && s.data && s.data.note) body += "<div class=\"fop-s\" style=\"padding:.4rem .6rem\">Sources with no answer: " + esc(String(s.data.note).slice(0, 200)) + "</div>"
+                if (rows.length && s.data && s.data.report) body += "<div class=\"fop-s\" style=\"padding:.4rem .6rem\">Sites: " + esc(s.data.report.map((r) => r.name + " " + r.state).join(" · ").slice(0, 400)) + "</div>"
                 if (s.skip && (s.skip.op.length || s.skip.ed.length)) {
                     const bits = []
                     s.skip.op.forEach((x) => bits.push("OP " + mmss(x.startTime) + "-" + mmss(x.endTime)))
@@ -1429,7 +1444,7 @@ function init() {
             if (act === "retry") {
                 const id = Number(arg) || currentId()
                 const s = states[id]
-                if (s) { s.status = "loading"; s.error = ""; s.started = 0; themeCache[s.malId] = undefined; fetchAll(id); scheduleBar(0, true) }
+                if (s) { s.status = "loading"; s.error = ""; s.started = 0; themeCache[s.malId] = undefined; writeStore("themes4-" + s.malId, null); fetchAll(id); scheduleBar(0, true) }
             }
         }
 
@@ -1454,6 +1469,20 @@ function init() {
             saveSettings()
             pushPage()
         })
+        const SRC_NAMES = [["mal", "MyAnimeList"], ["jikan", "Jikan"], ["animethemes", "AnimeThemes"], ["anitousen", "anitousen"], ["anison", "anison.online"]]
+        const srcRefs = {}
+        SRC_NAMES.forEach((p) => {
+            srcRefs[p[0]] = ctx.fieldRef(settings.src[p[0]])
+            ctx.registerEventHandler("fop-src-" + p[0], (event) => {
+                settings.src[p[0]] = !!(event && event.value !== undefined ? event.value : srcRefs[p[0]].current)
+                saveSettings()
+            })
+        })
+        ctx.registerEventHandler("fop-refetch", () => {
+            const id = currentId()
+            const s = states[id]
+            if (s) { s.status = "loading"; s.error = ""; s.started = 0; themeCache[s.malId] = undefined; writeStore("themes4-" + s.malId, null); fetchAll(id); scheduleBar(0, true) }
+        })
         const nameRef = ctx.fieldRef(settings.name)
         ctx.registerEventHandler("fop-name", (event) => {
             settings.name = clean(event && event.value !== undefined ? event.value : nameRef.current).trim().slice(0, 40)
@@ -1470,6 +1499,7 @@ function init() {
                 else if (s.status === "nomal") items.push(tray.text("No MyAnimeList id on AniList for this anime.", { style: { color: "#f59e0b", fontSize: "0.8rem" } }))
                 else if (s.status === "loading") items.push(tray.text("Loading...", { style: { opacity: "0.6" } }))
                 else if (s.data) {
+                    if (s.data.report) items.push(tray.text("Sites: " + s.data.report.map((r) => r.name + " " + r.state).join(" · "), { style: { fontSize: "0.75rem", opacity: "0.7" } }))
                     ;[].concat(s.data.op, s.data.ed).forEach((t) => {
                         items.push(tray.flex([
                             tray.badge(t.label, { intent: inRanges(t, s.episode) ? "success" : "gray", size: "sm" }),
@@ -1480,6 +1510,9 @@ function init() {
             }
             else items.push(tray.text("Open an anime page and press the OP / ED button, or play an episode.", { style: { opacity: "0.6" } }))
             items.push(tray.div([], { style: { borderTop: "1px solid rgba(255,255,255,0.1)", marginTop: "0.25rem" } }))
+            items.push(tray.text("Search the songs on these sites (turn off the ones that give wrong results):", { style: { fontSize: "0.8rem", opacity: "0.8" } }))
+            SRC_NAMES.forEach((p) => { items.push(tray.switch(p[1], { fieldRef: srcRefs[p[0]], onChange: "fop-src-" + p[0], side: "right" })) })
+            items.push(tray.button("Search this anime's songs again", { onClick: "fop-refetch", size: "sm" }))
             items.push(tray.switch("Show the OP / ED button on anime pages", { fieldRef: buttonRef, onChange: "fop-button", side: "right" }))
             items.push(tray.switch("Fill in missing skip times from AniSkip", { fieldRef: skipRef, onChange: "fop-skip", side: "right" }))
             items.push(tray.switch("Keep the anime name in a song's YouTube search", { fieldRef: keepRef, onChange: "fop-keep", side: "right" }))
