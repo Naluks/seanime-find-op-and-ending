@@ -1,7 +1,7 @@
 {
     "id": "find-op-and-end",
     "name": "Find OP and END",
-    "version": "2.2.0",
+    "version": "2.3.0",
     "manifestURI": "https://raw.githubusercontent.com/Naluks/seanime-find-op-and-ending/main/find-op-and-end.json",
     "language": "javascript",
     "type": "plugin",
@@ -33,7 +33,8 @@
                         "raw.githubusercontent.com",
                         "www.youtube.com",
                         "pipedapi.kavin.rocks",
-                        "api.piped.private.coffee"
+                        "api.piped.private.coffee",
+                        "ycqkuszusmaivnjydocw.supabase.co"
                     ]
                 },
                 "unsafeFlags": [

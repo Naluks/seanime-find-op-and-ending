@@ -444,11 +444,20 @@ function init() {
             }
             // anitousen is the last backup: it starts a few seconds later, so it only runs when the others are slow or have nothing
             const late = new Promise((resolve) => ctx.setTimeout(resolve, 3000)).then(() => fromAnitousen(names))
-            const data = await firstUseful([fromJikan(malId), fromAnimeThemes(malId, anilistId, names), fromMalPage(malId), late])
+            let failure = null
+            let data = { op: [], ed: [] }
+            try { data = await firstUseful([fromJikan(malId), fromAnimeThemes(malId, anilistId, names), fromMalPage(malId), late]) }
+            catch (e) { failure = e }
             if (data.op.length || data.ed.length) {
                 themeCache[malId] = data
                 writeStore("themes2-" + malId, { at: Date.now(), data: data })
+                return data
             }
+            // nothing anywhere: songs another user shared
+            if (share.useShared && anilistId) {
+                try { const sg = await sharedSongs(anilistId); if (sg) return sg } catch (e) {}
+            }
+            if (failure) throw failure
             return data
         }
 
@@ -880,6 +889,17 @@ function init() {
                         if (op || ed) from = "Songs database"
                     }
                 } catch (e) {}
+            }
+            // times other users shared (downloaded earlier; nothing is asked online here)
+            if (share.useShared && ((!hasOp && !op) || (!hasEd && !ed))) {
+                try {
+                    const sh = sharedTimes(media, epNum, dur0)
+                    let used = false
+                    if (sh && !hasOp && !op && sh.op) { op = sh.op; used = true }
+                    if (sh && !hasEd && !ed && sh.ed) { ed = sh.ed; used = true }
+                    if (used && from === "AniSkip" && !found.op.length && !found.ed.length) from = "community database"
+                }
+                catch (e) {}
             }
             // marks made by hand in an earlier episode of this anime (when "keep my marks" is on)
             if (settings.persist && ((!hasOp && !op) || (!hasEd && !ed))) {
@@ -1411,6 +1431,179 @@ function init() {
             catch (e) {}
         }, 6000)
 
+        // ------------------------------------------------------------ community database (Supabase)
+        // Only the public (publishable) key is in here. The database rules let it read and add rows, never change or delete them.
+        const SB_URL = "https://ycqkuszusmaivnjydocw.supabase.co"
+        const SB_KEY = "sb_publishable_qgKsIERc3IlS_i7fPerRdQ_Tn9JgsP2"
+        const sh0 = readStore("share", null) || {}
+        const share = {
+            onEpisode: !!sh0.onEpisode,   // send after an episode ends or the player is closed
+            onAnime: !!sh0.onAnime,       // send when the last episode of an anime is finished
+            onStart: !!sh0.onStart,       // send when Seanime starts
+            daily: !!sh0.daily,           // send once a day while Seanime is open
+            useShared: sh0.useShared !== false, // use community times when nothing else finds any
+            pullStart: !!sh0.pullStart,   // download community data when Seanime starts
+            lastSend: Number(sh0.lastSend) || 0,
+            lastPull: clean(sh0.lastPull),
+            msg: clean(sh0.msg),
+        }
+        const saveShare = () => writeStore("share", share)
+        let sharing = false
+        function shareMsg(text) {
+            const n = new Date()
+            const p = (x) => (x < 10 ? "0" : "") + x
+            share.msg = text + "  (" + p(n.getHours()) + ":" + p(n.getMinutes()) + ")"
+            saveShare()
+            pushPage()
+        }
+        const sbHeaders = (extra) => Object.assign({ "apikey": SB_KEY }, extra || {})
+        async function sbGet(path, what) {
+            const res = await timed(ctx.fetch(SB_URL + "/rest/v1/" + path, { headers: sbHeaders({ "Accept": "application/json" }), timeout: 20, noCloudflareBypass: true }), 25000, what)
+            if (!res.ok) throw new Error(what + " HTTP " + res.status + " " + clean(res.text()).slice(0, 120))
+            return res.json()
+        }
+        async function sbPost(table, rows, conflict) {
+            const res = await timed(ctx.fetch(SB_URL + "/rest/v1/" + table + "?on_conflict=" + conflict, {
+                method: "POST",
+                headers: sbHeaders({ "Content-Type": "application/json", "Prefer": "resolution=ignore-duplicates,return=minimal" }),
+                body: JSON.stringify(rows), timeout: 25, noCloudflareBypass: true,
+            }), 30000, "Community database")
+            if (!res.ok) { const e = new Error("HTTP " + res.status + " " + clean(res.text()).slice(0, 160)); e.status = res.status; throw e }
+        }
+        const sentKey = (id, ep, kind) => id + ":" + ep + ":" + kind
+        // what this computer has that was not sent yet (times found online by AniSkip are left out: everybody can get those)
+        function collectUnsent() {
+            const d = dbRead()
+            const sent = readStore("sent", {}) || {}
+            const rows = [], songs = [], marks2 = []
+            Object.keys(d.anime).forEach((id) => {
+                const a = d.anime[id]
+                Object.keys(a.episodes || {}).forEach((n) => {
+                    const r = a.episodes[n]
+                    ;["op", "ed"].forEach((kind) => {
+                        const t = r[kind]
+                        if (!t || t.source === "AniSkip") return
+                        if (!(t.startTime >= 0) || !(t.endTime > t.startTime) || t.endTime > 36000) return
+                        const sig = t.startTime + "-" + t.endTime
+                        const key = sentKey(id, n, kind)
+                        if (sent[key] === sig) return
+                        rows.push({ anilist_id: Number(id), episode: Number(n), kind: kind, start_time: t.startTime, end_time: t.endTime, duration: t.duration > 0 ? t.duration : null, source: clean(t.source).slice(0, 40), by_name: clean(t.by || "anonymous").slice(0, 40) || "anonymous", title: clean(a.title).slice(0, 200) })
+                        marks2.push([key, sig, rows.length - 1])
+                    })
+                })
+                const th = a.themes || { op: [], ed: [] }
+                if ((th.op && th.op.length || th.ed && th.ed.length) && !sent["songs:" + id] && JSON.stringify(th).length < 19000) {
+                    songs.push({ anilist_id: Number(id), mal_id: Number(a.malId) || null, title: clean(a.title).slice(0, 200), themes: { op: th.op || [], ed: th.ed || [] }, by_name: contributor().slice(0, 40) })
+                }
+            })
+            return { rows: rows, songs: songs, marks: marks2 }
+        }
+        async function sendBatches(table, rows, conflict, onDone) {
+            // all at once in pieces; when a piece is refused, one by one so a single bad row does not block the rest
+            let ok = 0, bad = 0
+            for (let i = 0; i < rows.length; i += 100) {
+                const part = rows.slice(i, i + 100)
+                try { await sbPost(table, part, conflict); part.forEach((r) => onDone(r)); ok += part.length }
+                catch (e) {
+                    if (!(e.status >= 400 && e.status < 500)) throw e
+                    for (const r of part) {
+                        try { await sbPost(table, [r], conflict); onDone(r); ok++ }
+                        catch (e2) { if (e2.status >= 400 && e2.status < 500) { bad++; onDone(r) } else throw e2 }
+                    }
+                }
+            }
+            return { ok: ok, bad: bad }
+        }
+        async function sendNow() {
+            if (sharing) return
+            sharing = true
+            pushPage()
+            try {
+                const c = collectUnsent()
+                if (!c.rows.length && !c.songs.length) { share.lastSend = Date.now(); shareMsg("Nothing new to send."); return }
+                const sent = readStore("sent", {}) || {}
+                const sigOf = {}
+                c.marks.forEach((m) => { sigOf[m[2]] = m })
+                const idx = new Map()
+                c.rows.forEach((r, i) => idx.set(r, i))
+                const a = await sendBatches("skip_times", c.rows, "anilist_id,episode,kind,by_name", (r) => { const m = sigOf[idx.get(r)]; if (m) sent[m[0]] = m[1] })
+                const b = await sendBatches("songs", c.songs, "anilist_id", (r) => { sent["songs:" + r.anilist_id] = 1 })
+                writeStore("sent", sent)
+                share.lastSend = Date.now()
+                shareMsg("Sent " + a.ok + " skip times and " + b.ok + " song lists" + (a.bad + b.bad ? " (" + (a.bad + b.bad) + " refused by the database and skipped)" : "") + ".")
+            }
+            catch (e) { shareMsg("Could not send: " + clean(e && e.message ? e.message : e).slice(0, 200)) }
+            finally { sharing = false; pushPage() }
+        }
+        // community times, kept as { anilistId: { episode: { op: [{s,e,d,b,at}], ed: [...] } } }
+        async function pullNow() {
+            if (sharing) return
+            sharing = true
+            pushPage()
+            try {
+                const store = readStore("shared", null) || {}
+                let from = share.lastPull
+                let added = 0
+                for (let page = 0; page < 60; page++) {
+                    const rows = await sbGet("skip_times?select=anilist_id,episode,kind,start_time,end_time,duration,by_name,created_at&order=created_at.asc&limit=1000" + (from ? "&created_at=gte." + encodeURIComponent(from) : ""), "Community database")
+                    rows.forEach((r) => {
+                        const id = String(r.anilist_id), ep = String(r.episode)
+                        const k = r.kind === "ed" ? "ed" : "op"
+                        store[id] = store[id] || {}
+                        store[id][ep] = store[id][ep] || { op: [], ed: [] }
+                        const list = store[id][ep][k]
+                        const by = clean(r.by_name)
+                        if (list.some((c) => c.b === by)) return
+                        list.push({ s: Number(r.start_time), e: Number(r.end_time), d: Number(r.duration) || 0, b: by, at: Date.parse(r.created_at) || 0 })
+                        added++
+                    })
+                    if (!rows.length) break
+                    const last = clean(rows[rows.length - 1].created_at)
+                    const same = last === from
+                    from = last
+                    if (rows.length < 1000 || same) break
+                }
+                writeStore("shared", store)
+                share.lastPull = from
+                let eps = 0
+                Object.keys(store).forEach((id) => { eps += Object.keys(store[id]).length })
+                shareMsg("Downloaded " + added + " new entries. The community database now has times for " + eps + " episodes.")
+            }
+            catch (e) { shareMsg("Could not download: " + clean(e && e.message ? e.message : e).slice(0, 200)) }
+            finally { sharing = false; pushPage() }
+        }
+        function pickShared(list, dur) {
+            const ok = (list || []).filter((c) => !(c.d > 60 && dur > 60 && Math.abs(c.d - dur) > 6))
+            if (!ok.length) return null
+            const groups = []
+            ok.forEach((c) => {
+                const g = groups.find((x) => Math.abs(x.s - c.s) <= 2 && Math.abs(x.e - c.e) <= 2)
+                if (g) { g.n++; g.at = Math.max(g.at, c.at) } else groups.push({ s: c.s, e: c.e, n: 1, at: c.at })
+            })
+            groups.sort((x, y) => y.n - x.n || y.at - x.at)
+            return { startTime: groups[0].s, endTime: groups[0].e }
+        }
+        // the most agreed-on times of the community for one episode (an anime page in the cache, no network)
+        function sharedTimes(media, epNum, dur) {
+            const store = readStore("shared", null)
+            const e = store && store[String(media.id)] && store[String(media.id)][String(epNum)]
+            if (!e) return null
+            return { op: pickShared(e.op, dur), ed: pickShared(e.ed, dur) }
+        }
+        // the songs of one anime that somebody else shared (one small request, used only when every other source found nothing)
+        async function sharedSongs(anilistId) {
+            const rows = await sbGet("songs?select=themes&anilist_id=eq." + Number(anilistId) + "&limit=1", "Community songs")
+            const t = rows && rows[0] && rows[0].themes
+            if (t && ((t.op && t.op.length) || (t.ed && t.ed.length))) return { op: t.op || [], ed: t.ed || [] }
+            return null
+        }
+        async function startupShare() {
+            if (share.pullStart) await pullNow()
+            if (share.onStart) await sendNow()
+        }
+        ctx.setTimeout(() => { startupShare().catch(() => {}) }, 20000)
+        ctx.setInterval(() => { if (share.daily && Date.now() - share.lastSend > 24 * 3600 * 1000) sendNow().catch(() => {}) }, 30 * 60 * 1000)
+
         // ------------------------------------------------------------ the "Songs database" page
         const wv = ctx.newWebview({ slot: "screen", fullWidth: true, autoHeight: true, sidebar: { label: "Songs database", icon: SIDE_ICON } })
         function pageHtml() {
@@ -1425,10 +1618,23 @@ function init() {
                 + ".row{display:flex;gap:.6rem;align-items:center;padding:.25rem 0;border-top:1px solid rgba(255,255,255,.05);flex-wrap:wrap}"
                 + ".tag{min-width:3.2rem;text-align:center;padding:.1rem .5rem;border-radius:.4rem;background:#6152df;color:#fff;font-size:.75rem;font-weight:700}"
                 + ".dim{color:#a1a1aa;font-size:.8rem}a{color:#8ab4ff}"
+                + "input[type=checkbox]{width:auto;max-width:none;margin:0 .5rem 0 0;vertical-align:middle}label{display:block;padding:.15rem 0;cursor:pointer}#sh{margin-bottom:1rem}#sh h3{margin:.8rem 0 .2rem}#shmsg{margin-top:.5rem;min-height:1.2em}button:disabled{opacity:.5;cursor:default}"
                 + "button{padding:.3rem .7rem;border-radius:.5rem;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);color:inherit;cursor:pointer;margin:.5rem 0}"
                 + "</style></head><body><h1>Songs database</h1><div class=\"sub\">Openings, endings and skip times saved while you watch. Stored on this computer.</div>"
+                + "<details id=\"sh\"><summary>Community sharing <small>send and download skip times and songs</small></summary>"
+                + "<div class=\"dim\">Share the skip times and songs you saved with everyone who uses this plugin, and use theirs when nothing else finds any. Your name (set in the tray) is shown with what you send. AniSkip times are not sent.</div>"
+                + "<h3>Download</h3><label><input type=\"checkbox\" data-k=\"useShared\">Use community times when nothing else finds any</label>"
+                + "<label><input type=\"checkbox\" data-k=\"pullStart\">Download community data when Seanime starts</label>"
+                + "<h3>Send my data</h3><label><input type=\"checkbox\" data-k=\"onEpisode\">After every episode (when it ends or the player is closed)</label>"
+                + "<label><input type=\"checkbox\" data-k=\"onAnime\">When I finish the last episode of an anime</label>"
+                + "<label><input type=\"checkbox\" data-k=\"onStart\">When Seanime starts</label>"
+                + "<label><input type=\"checkbox\" data-k=\"daily\">Once a day while Seanime is open</label>"
+                + "<button data-sh=\"send\">Send now</button> <button data-sh=\"pull\">Download now</button><div id=\"shmsg\" class=\"dim\"></div></details>"
                 + "<input id=\"q\" placeholder=\"Search anime or song\"><div id=\"out\"></div><script>"
-                + "var D=null,open={},openEps={};"
+                + "var D=null,S=null,open={},openEps={};"
+                + "function drawShare(){if(!S)return;var c=document.querySelectorAll('#sh [data-k]');for(var i=0;i<c.length;i++){c[i].checked=!!S[c[i].getAttribute('data-k')];}var m=document.getElementById('shmsg');m.textContent=S.busy?'Working...':(S.msg||'');var b=document.querySelectorAll('#sh [data-sh]');for(var j=0;j<b.length;j++){b[j].disabled=!!S.busy;}}"
+                + "document.getElementById('sh').addEventListener('change',function(e){var k=e.target.getAttribute('data-k');if(!k)return;var o={};o[k]=e.target.checked;window.webview.send('sdb:share',o);});"
+                + "document.getElementById('sh').addEventListener('click',function(e){var b=e.target.closest('[data-sh]');if(b&&!b.disabled)window.webview.send('sdb:'+b.getAttribute('data-sh'),{});});"
                 + "function esc(s){return String(s==null?'':s).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]})}"
                 + "function mm(x){x=Math.round(x);return Math.floor(x/60)+':'+('0'+(x%60)).slice(-2)}"
                 + "function when(t){return t?new Date(t).toLocaleDateString():''}"
@@ -1444,11 +1650,11 @@ function init() {
                 + "document.getElementById('out').addEventListener('toggle',function(e){var d=e.target;if(d.dataset&&d.dataset.id)open[d.dataset.id]=d.open;if(d.dataset&&d.dataset.eps)openEps[d.dataset.eps]=d.open;},true);"
                 + "document.getElementById('out').addEventListener('click',function(e){var y=e.target.closest('[data-yt]');if(y){e.preventDefault();window.webview.send('sdb:open',{url:y.getAttribute('data-yt')});return;}var b=e.target.closest('[data-rm]');if(b){if(b.dataset.sure==='1'){window.webview.send('sdb:remove',{id:Number(b.dataset.rm)});}else{b.dataset.sure='1';b.textContent='Click again to remove';}}});"
                 + "document.getElementById('q').addEventListener('input',draw);"
-                + "window.webview.on('sdb:data',function(d){D=d;draw();});window.webview.send('sdb:ready',{});"
+                + "window.webview.on('sdb:data',function(d){D=d.list;S=d.share;draw();drawShare();});window.webview.send('sdb:ready',{});"
                 + "</script></body></html>"
         }
         wv.setContent(() => pageHtml())
-        const pageState = ctx.state([])
+        const pageState = ctx.state({ list: [], share: {} })
         wv.channel.sync("sdb:data", pageState)
         function pushPage() {
             const d = dbRead()
@@ -1457,7 +1663,7 @@ function init() {
                 const eps = Object.keys(a.episodes).map((n) => ({ n: Number(n), op: a.episodes[n].op || null, ed: a.episodes[n].ed || null })).sort((x, y) => x.n - y.n)
                 return { id: Number(id), title: a.title, themes: [].concat(a.themes.op || [], a.themes.ed || []), eps: eps, updated: a.updated || 0 }
             }).sort((x, y) => String(x.title).localeCompare(String(y.title)))
-            pageState.set(list)
+            pageState.set({ list: list, share: { onEpisode: share.onEpisode, onAnime: share.onAnime, onStart: share.onStart, daily: share.daily, useShared: share.useShared, pullStart: share.pullStart, msg: share.msg, busy: sharing } })
         }
         wv.channel.on("sdb:ready", () => pushPage())
         wv.channel.on("sdb:open", async (p) => {
@@ -1466,6 +1672,15 @@ function init() {
             const b = await soft(ctx.dom.queryOne(BRIDGE), 3000)
             if (b && b !== TIMEOUT) b.setAttribute("data-open", url)
         })
+        wv.channel.on("sdb:share", (p) => {
+            if (!p) return
+            ;["onEpisode", "onAnime", "onStart", "daily", "useShared", "pullStart"].forEach((k) => { if (typeof p[k] === "boolean") share[k] = p[k] })
+            saveShare()
+            pushPage()
+            if (p.useShared === true && !share.lastPull) pullNow().catch(() => {})
+        })
+        wv.channel.on("sdb:send", () => { sendNow().catch(() => {}) })
+        wv.channel.on("sdb:pull", () => { pullNow().catch(() => {}) })
         wv.channel.on("sdb:remove", (p) => {
             const d = dbRead()
             delete d.anime[String(p && p.id)]
@@ -1474,6 +1689,11 @@ function init() {
         ctx.effect(() => { pushPage() }, [dbState])
 
         // ------------------------------------------------------------ playback
+        // sending: when an episode ends or the player is closed, and when the last episode of an anime ends
+        ctx.videoCore.addEventListener("video-completed", () => {
+            if (share.onEpisode || (share.onAnime && curInfo && curInfo.total > 0 && curInfo.epNum >= curInfo.total)) sendNow().catch(() => {})
+        })
+        ctx.videoCore.addEventListener("video-terminated", () => { if (share.onEpisode) sendNow().catch(() => {}) })
         ctx.videoCore.addEventListener("video-loaded", (event) => {
             const info = event && event.state && event.state.playbackInfo
             if (!info || !info.media) return
@@ -1485,7 +1705,7 @@ function init() {
             cur.set({ id: info.media.id, episode: Number(ep) || 0, rev: cur.get().rev + 1 })
             marks = { op: { s: null, e: null }, ed: { s: null, e: null } }
             fmMsg = ""
-            curInfo = { media: info.media, epNum: Number(ep) || 0, dur: Number(info.mkvMetadata && info.mkvMetadata.duration) || 0, title: titleOf(info.media) }
+            curInfo = { media: info.media, total: Number(info.media.episodes) || 0, epNum: Number(ep) || 0, dur: Number(info.mkvMetadata && info.mkvMetadata.duration) || 0, title: titleOf(info.media) }
             // "clear every episode": hand-made marks are not carried over
             if (!settings.persist) { try { const d = dbRead(); const e = d.anime[String(info.media.id)]; if (e && e.manual) { delete e.manual; dbWrite(d) } } catch (e) {} }
             lastFm = ""

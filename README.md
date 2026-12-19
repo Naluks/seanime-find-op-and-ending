@@ -25,8 +25,15 @@ Find OP and END adds an **OP / ED** button to every anime page with the songs of
 - **Typed times:** the player Preferences has a "Find OP and END" tab with start/end boxes (`1:23`, `83` or `h:mm:ss`) and "Now" buttons.
 - **Persist:** with "Keep my marks for the next episodes" on, your marks are reused on episodes that have no other times. Off, they apply to that episode only. Marks saved for an episode always win over AniSkip.
 
+### Community sharing
+Open **Songs database** in the sidebar and expand **Community sharing**. Everything is off except "use community times", and nothing is sent until you choose.
+- **Send my data** (any mix): after every episode (when it ends or the player is closed), when you finish the last episode of an anime, when Seanime starts, once a day while it is open, or the **Send now** button. Seanime has no "app closing" event, so closing the player and "when Seanime starts" cover that.
+- **Download:** the **Download now** button, or automatically when Seanime starts. Community times are only used when nothing else (chapters, AniSkip, Open Anime Timestamps, your own database) has them, so they never replace better data. If several people sent different times for an episode, the most common ones win. When no site lists an anime's songs, the songs another user shared are used.
+- **What is sent:** the anime's AniList id and title, episode number, OP / ED start and end, video length, where the times came from, the name you set in the tray (or your AniList name) and the song lists you saved. Times that came from AniSkip are not sent. Nothing else leaves your computer.
+- The data lives in a free Supabase database. The plugin holds only its public key, which can add entries and read them, but not change or delete anything.
+
 ### Songs database page
-- A sidebar page listing every anime you have watched or opened: its songs and, per episode, the OP / ED times, where they came from and "contributed by <name>". The per-episode skip times fold away. Searchable, with a remove button per anime. Stored on your computer; sharing between users is not built yet.
+- A sidebar page listing every anime you have watched or opened: its songs and, per episode, the OP / ED times, where they came from and "contributed by <name>". The per-episode skip times fold away. Searchable, with a remove button per anime. Stored on your computer; sharing is optional, see above.
 
 ### Tray icon
 - The same list, switches to show the OP / ED button and to fill in missing skip times, and the name used for "contributed by" (empty = your AniList name).
@@ -61,6 +68,7 @@ Find OP and END adds an **OP / ED** button to every anime page with the songs of
 | --- | --- |
 | `playback` | Sees which episode is playing and sets the skip times. |
 | `storage` | Remembers song lists for a week, your settings and the Songs database. |
+| Network: `ycqkuszusmaivnjydocw.supabase.co` | The community database (only used when you use the sharing options). |
 | `anilist` | Reads the MyAnimeList id of the anime you are on. |
 | `database` | Reads your AniList username for "contributed by". |
 | Network | `api.aniskip.com`, `api.jikan.moe`, `api.animethemes.moe`, `myanimelist.net`, `anitousen.com` (songs and skip times), `www.youtube.com`, `pipedapi.kavin.rocks`, `api.piped.private.coffee` (song videos), `raw.githubusercontent.com` (Open Anime Timestamps file). Nothing else. |
@@ -79,6 +87,7 @@ Find OP and END adds an **OP / ED** button to every anime page with the songs of
 - Torrent chapters cannot be copied between sources: Seanime gives plugins no access to them.
 
 ## Changelog
+- **2.3.0** - Community sharing through a free Supabase database: send your skip times and songs (after every episode, after finishing an anime, at start, daily or by button), download everyone's, and use them when nothing else finds times or songs. Needs the new network permission to be granted.
 - **2.2.0** - Manual OP / ED marks (hotkeys, seek-bar clicks, typed times), a player Preferences tab for them with a keep-for-next-episodes option, and a collapsible per-episode list on the Songs database page. Skip times no longer require a MAL id for your own marks.
 - **2.1.0** - The Songs database page now links every song to YouTube: the video itself when it was found, otherwise a YouTube search for the song. Links open in your browser.
 - **2.0.2** - The MyAnimeList page is now also read as plain text when its layout isn't the expected one. This fixes anime whose songs are on MyAnimeList but showed "No openings or endings are listed" (checked against the Tensei Slime 4th Season and Dawang Raoming 3 pages).
