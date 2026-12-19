@@ -1,7 +1,7 @@
 {
     "id": "find-op-and-end",
     "name": "Find OP and END",
-    "version": "2.3.2",
+    "version": "2.3.3",
     "manifestURI": "https://raw.githubusercontent.com/Naluks/seanime-find-op-and-ending/main/find-op-and-end.json",
     "language": "javascript",
     "type": "plugin",

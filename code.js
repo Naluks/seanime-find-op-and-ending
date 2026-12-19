@@ -444,25 +444,41 @@ function init() {
             }
             // anitousen is the last backup: it starts a few seconds later, so it only runs when the others are slow or have nothing
             const late = new Promise((resolve) => ctx.setTimeout(resolve, 3000)).then(() => fromAnitousen(names))
-            let failure = null
-            let data = { op: [], ed: [] }
-            try { data = await firstUseful([fromJikan(malId), fromAnimeThemes(malId, anilistId, names), fromMalPage(malId), late]) }
-            catch (e) { failure = e }
+            const data = await firstUseful([fromJikan(malId), fromAnimeThemes(malId, anilistId, names), fromMalPage(malId), late])
             if (data.op.length || data.ed.length) {
-                // the first source to answer can know only part of a long or split show; the MyAnimeList page lists all of it,
-                // so it is asked once more (briefly) and used when it has more songs
-                const full = await Promise.race([fromMalPage(malId).catch(() => null), new Promise((r) => ctx.setTimeout(() => r(null), 5000))])
-                const better = full && full.op.length + full.ed.length > data.op.length + data.ed.length ? full : data
-                themeCache[malId] = better
-                writeStore("themes3-" + malId, { at: Date.now(), data: better })
-                return better
+                themeCache[malId] = data
+                writeStore("themes3-" + malId, { at: Date.now(), data: data })
             }
-            // nothing anywhere: songs another user shared
-            if (share.useShared && anilistId) {
-                try { const sg = await sharedSongs(anilistId); if (sg) return sg } catch (e) {}
-            }
-            if (failure) throw failure
             return data
+        }
+        // The steps around themes() are plain promise chains (no try / catch inside async code), kept simple on purpose:
+        //  1. the first source to answer can know only part of a long or split show, so Jikan and the MyAnimeList page are
+        //     asked once more (briefly) and the fullest list is used;
+        //  2. when nothing at all was found, songs another user shared are used.
+        const songCount = (d) => (d ? d.op.length + d.ed.length : 0)
+        const timeoutAfter = (ms) => new Promise((resolve) => ctx.setTimeout(() => resolve(null), ms))
+        const orNull = (p, label, notes) => p.then((x) => x, (e) => { notes.push(label + ": " + clean(e && e.message).slice(0, 80)); return null })
+        function improve(malId, data) {
+            if (data.full) return Promise.resolve(data)
+            const notes = []
+            return Promise.race([Promise.all([orNull(fromJikan(malId), "Jikan", notes), orNull(fromMalPage(malId), "MyAnimeList", notes)]), timeoutAfter(5000)]).then((got) => {
+                let best = data
+                ;(got || []).forEach((x) => { if (x && songCount(x) > songCount(best)) best = x })
+                const out = { op: best.op, ed: best.ed, full: true, note: got ? notes.join("; ") : "the other sources were too slow" }
+                themeCache[malId] = out
+                writeStore("themes3-" + malId, { at: Date.now(), data: out })
+                return out
+            })
+        }
+        function sharedOr(anilistId, fallback) {
+            if (!share.useShared || !anilistId) return fallback()
+            return sharedSongs(anilistId).then((sg) => sg || fallback(), () => fallback())
+        }
+        function themesFull(malId, names, anilistId) {
+            return themes(malId, names, anilistId).then(
+                (data) => (songCount(data) ? improve(malId, data) : sharedOr(anilistId, () => data)),
+                (err) => sharedOr(anilistId, () => Promise.reject(err))
+            )
         }
 
         // ------------------------------------------------------------ what we know about each anime
@@ -515,7 +531,7 @@ function init() {
             s.started = Date.now()
             s.status = "loading"
             try {
-                const data = await themes(s.malId, s.names || [s.title], id)
+                const data = await themesFull(s.malId, s.names || [s.title], id)
                 s.data = data
                 s.status = "ready"
                 try { dbSaveThemes({ id: Number(id), idMal: s.malId, title: { userPreferred: s.title } }, data) } catch (e) {}
@@ -873,6 +889,7 @@ function init() {
             let op = !hasOp && found.op.length ? found.op[0] : null
             let ed = !hasEd && found.ed.length ? found.ed[0] : null
             let from = "AniSkip"
+            let usedShared = false
             if ((!hasOp && !op) || (!hasEd && !ed)) {
                 // AniSkip has nothing for this episode: try Open Anime Timestamps
                 try {
@@ -897,14 +914,10 @@ function init() {
             }
             // times other users shared (downloaded earlier; nothing is asked online here)
             if (share.useShared && ((!hasOp && !op) || (!hasEd && !ed))) {
-                try {
-                    const sh = sharedTimes(media, epNum, dur0)
-                    let used = false
-                    if (sh && !hasOp && !op && sh.op) { op = sh.op; used = true }
-                    if (sh && !hasEd && !ed && sh.ed) { ed = sh.ed; used = true }
-                    if (used && from === "AniSkip" && !found.op.length && !found.ed.length) from = "community database"
-                }
-                catch (e) {}
+                const sh = sharedTimes(media, epNum, dur0)
+                if (sh && !hasOp && !op && sh.op) { op = sh.op; usedShared = true }
+                if (sh && !hasEd && !ed && sh.ed) { ed = sh.ed; usedShared = true }
+                if (usedShared && from === "AniSkip" && !found.op.length && !found.ed.length) from = "community database"
             }
             // marks made by hand in an earlier episode of this anime (when "keep my marks" is on)
             if (settings.persist && ((!hasOp && !op) || (!hasEd && !ed))) {
@@ -975,6 +988,7 @@ function init() {
                 s.data.ed.forEach((t) => rows.push(one(t)))
                 if (s.linkProblem && rows.length && !rows.some((r) => r.indexOf("Open the video") > -1)) rows.push("<div class=\"fop-s\" style=\"padding:.4rem .6rem\">Could not look the videos up (" + esc(s.linkProblem.slice(0, 160)) + "), so the rows open a YouTube search.</div>")
                 body = rows.length ? rows.join("") : "<div class=\"fop-s\" style=\"padding:.6rem\">No openings or endings are listed for this anime.</div>"
+                if (rows.length && s.data && s.data.note) body += "<div class=\"fop-s\" style=\"padding:.4rem .6rem\">Checked again for a fuller list, but: " + esc(String(s.data.note).slice(0, 200)) + "</div>"
                 if (s.skip && (s.skip.op.length || s.skip.ed.length)) {
                     const bits = []
                     s.skip.op.forEach((x) => bits.push("OP " + mmss(x.startTime) + "-" + mmss(x.endTime)))
@@ -1590,17 +1604,21 @@ function init() {
         }
         // the most agreed-on times of the community for one episode (an anime page in the cache, no network)
         function sharedTimes(media, epNum, dur) {
-            const store = readStore("shared", null)
-            const e = store && store[String(media.id)] && store[String(media.id)][String(epNum)]
-            if (!e) return null
-            return { op: pickShared(e.op, dur), ed: pickShared(e.ed, dur) }
+            try {
+                const store = readStore("shared", null)
+                const e = store && store[String(media.id)] && store[String(media.id)][String(epNum)]
+                if (!e) return null
+                return { op: pickShared(e.op, dur), ed: pickShared(e.ed, dur) }
+            }
+            catch (err) { return null }
         }
         // the songs of one anime that somebody else shared (one small request, used only when every other source found nothing)
-        async function sharedSongs(anilistId) {
-            const rows = await sbGet("songs?select=themes&anilist_id=eq." + Number(anilistId) + "&limit=1", "Community songs")
-            const t = rows && rows[0] && rows[0].themes
-            if (t && ((t.op && t.op.length) || (t.ed && t.ed.length))) return { op: t.op || [], ed: t.ed || [] }
-            return null
+        function sharedSongs(anilistId) {
+            return sbGet("songs?select=themes&anilist_id=eq." + Number(anilistId) + "&limit=1", "Community songs").then((rows) => {
+                const t = rows && rows[0] && rows[0].themes
+                if (t && ((t.op && t.op.length) || (t.ed && t.ed.length))) return { op: t.op || [], ed: t.ed || [] }
+                return null
+            })
         }
         async function startupShare() {
             if (share.pullStart) await pullNow()

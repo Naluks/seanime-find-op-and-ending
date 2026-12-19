@@ -86,6 +86,7 @@ Open **Songs database** in the sidebar and expand **Community sharing**. Everyth
 - Torrent chapters cannot be copied between sources: Seanime gives plugins no access to them.
 
 ## Changelog
+- **2.3.3** - Fixed the "panic in async job" crash when opening the OP / ED menu: the community-songs fallback and the fuller-list check were rewritten without the code pattern that crashed Seanime's script engine. The fuller-list check now asks both Jikan and the MyAnimeList page, and the menu says when one of them could not be reached.
 - **2.3.2** - Fixed the crash on the OP / ED button that came with 2.3.1. Song lists are complete again: after the first source answers, the MyAnimeList page is checked once more and used when it lists more songs (some sources only knew part of a show, e.g. Tensura Season 4). While you watch, the songs and their video links are looked up quietly in the background a few seconds after the episode starts, one request at a time, so playback is not affected.
 - **2.3.1** - Complete song lists (replaced by 2.3.2, which fixes a crash in this version).
 - **2.3.0** - Community sharing through a free Supabase database: send your skip times and songs (after every episode, after finishing an anime, at start, daily or by button), download everyone's, and use them when nothing else finds times or songs. Needs the new network permission to be granted.
