@@ -286,40 +286,24 @@ function init() {
             return hasSongs(got) ? got : parseMalText(html)
         }
         // the first source that answers with songs wins; if none does, the problems of all of them are reported
-        // the fullest answer: the first useful one starts a short wait for the others, then the list with the most songs wins
-        // (some sources only know part of a long or split show; ties go to the earlier source in the list)
         function firstUseful(tasks) {
             return new Promise((resolve, reject) => {
                 let left = tasks.length
                 let done = false
                 let empty = null
-                let timer = false
-                const results = []
                 const problems = []
-                const count = (v) => v.op.length + v.ed.length
-                const finish = () => {
-                    if (done) return
-                    done = true
-                    if (results.length) {
-                        let best = results[0]
-                        results.forEach((r) => { if (count(r.v) > count(best.v) || (count(r.v) === count(best.v) && r.i < best.i)) best = r })
-                        resolve(best.v)
-                    }
-                    else if (empty) resolve(empty)
-                    else reject(new Error(problems.filter((x) => x).join(" | ") || "no answer"))
-                }
-                tasks.forEach((task, i) => {
+                tasks.forEach((task) => {
                     task.then((v) => {
                         if (done) return
-                        if (v && (v.op.length || v.ed.length)) {
-                            results.push({ v: v, i: i })
-                            if (!timer) { timer = true; ctx.setTimeout(finish, 2500) }
-                            return
-                        }
+                        if (v && (v.op.length || v.ed.length)) { done = true; resolve(v); return }
                         empty = empty || v
                     }, (e) => { problems.push(clean(e && e.message)) }).then(() => {
                         left--
-                        if (!done && left === 0) finish()
+                        if (!done && left === 0) {
+                            done = true
+                            if (empty) resolve(empty)
+                            else reject(new Error(problems.filter((x) => x).join(" | ") || "no answer"))
+                        }
                     })
                 })
             })
@@ -465,9 +449,13 @@ function init() {
             try { data = await firstUseful([fromJikan(malId), fromAnimeThemes(malId, anilistId, names), fromMalPage(malId), late]) }
             catch (e) { failure = e }
             if (data.op.length || data.ed.length) {
-                themeCache[malId] = data
-                writeStore("themes3-" + malId, { at: Date.now(), data: data })
-                return data
+                // the first source to answer can know only part of a long or split show; the MyAnimeList page lists all of it,
+                // so it is asked once more (briefly) and used when it has more songs
+                const full = await Promise.race([fromMalPage(malId).catch(() => null), new Promise((r) => ctx.setTimeout(() => r(null), 5000))])
+                const better = full && full.op.length + full.ed.length > data.op.length + data.ed.length ? full : data
+                themeCache[malId] = better
+                writeStore("themes3-" + malId, { at: Date.now(), data: better })
+                return better
             }
             // nothing anywhere: songs another user shared
             if (share.useShared && anilistId) {
@@ -555,6 +543,7 @@ function init() {
                 for (const t of all) {
                     if (t.link || t.tried) continue
                     t.tried = true
+                    await new Promise((r) => ctx.setTimeout(r, 1500)) // a pause between look-ups: gentle on the network while you watch
                     try { t.link = await youtubeFind(t, s.title) }
                     catch (e) { s.linkProblem = clean(e && e.message); console.log("Find OP and END: no video for " + t.title + ": " + s.linkProblem); bump(); scheduleBar(0, true) }
                     if (t.link) { bump(); scheduleBar(0, true) }
@@ -1714,10 +1703,15 @@ function init() {
             const info = event && event.state && event.state.playbackInfo
             if (!info || !info.media) return
             const ep = info.episode && (info.episode.progressNumber || info.episode.episodeNumber)
-            const s = ensure(info.media.id, info.media, ep)
-            if (ep && s.malId && !s.skip) {
-                aniskip(s.malId, Number(ep)).then((r) => { s.skip = r; bump() }, () => {})
-            }
+            // the songs (and their video links) are looked up quietly in the background a few seconds after the episode starts,
+            // one request at a time, so the player is never competing with them while it starts buffering
+            ctx.setTimeout(() => {
+                try {
+                    const s = ensure(info.media.id, info.media, ep)
+                    if (ep && s.malId && !s.skip) aniskip(s.malId, Number(ep)).then((r) => { s.skip = r; bump() }, () => {})
+                }
+                catch (e) {}
+            }, 6000)
             cur.set({ id: info.media.id, episode: Number(ep) || 0, rev: cur.get().rev + 1 })
             marks = { op: { s: null, e: null }, ed: { s: null, e: null } }
             fmMsg = ""
