@@ -85,10 +85,8 @@ Open **Songs database** in the sidebar and expand **Community sharing**. Everyth
 - Saved times are only used when the stored video length is within 6 seconds of the current one.
 - Torrent chapters cannot be copied between sources: Seanime gives plugins no access to them.
 
-## Website
-Browse everything people have shared at https://naluks.github.io/seanime-find-op-and-ending/ (skip times, songs and contributors, with search).
-
 ## Changelog
+- **2.3.1** - Song lists are now complete: when several sources answer, the one with the most songs is used instead of the first to reply (some sources only knew part of a show, e.g. only the second half of Tensura Season 4). Song lists saved earlier are looked up again.
 - **2.3.0** - Community sharing through a free Supabase database: send your skip times and songs (after every episode, after finishing an anime, at start, daily or by button), download everyone's, and use them when nothing else finds times or songs. Needs the new network permission to be granted.
 - **2.2.0** - Manual OP / ED marks (hotkeys, seek-bar clicks, typed times), a player Preferences tab for them with a keep-for-next-episodes option, and a collapsible per-episode list on the Songs database page. Skip times no longer require a MAL id for your own marks.
 - **2.1.0** - The Songs database page now links every song to YouTube: the video itself when it was found, otherwise a YouTube search for the song. Links open in your browser.

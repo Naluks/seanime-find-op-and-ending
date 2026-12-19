@@ -286,24 +286,40 @@ function init() {
             return hasSongs(got) ? got : parseMalText(html)
         }
         // the first source that answers with songs wins; if none does, the problems of all of them are reported
+        // the fullest answer: the first useful one starts a short wait for the others, then the list with the most songs wins
+        // (some sources only know part of a long or split show; ties go to the earlier source in the list)
         function firstUseful(tasks) {
             return new Promise((resolve, reject) => {
                 let left = tasks.length
                 let done = false
                 let empty = null
+                let timer = false
+                const results = []
                 const problems = []
-                tasks.forEach((task) => {
+                const count = (v) => v.op.length + v.ed.length
+                const finish = () => {
+                    if (done) return
+                    done = true
+                    if (results.length) {
+                        let best = results[0]
+                        results.forEach((r) => { if (count(r.v) > count(best.v) || (count(r.v) === count(best.v) && r.i < best.i)) best = r })
+                        resolve(best.v)
+                    }
+                    else if (empty) resolve(empty)
+                    else reject(new Error(problems.filter((x) => x).join(" | ") || "no answer"))
+                }
+                tasks.forEach((task, i) => {
                     task.then((v) => {
                         if (done) return
-                        if (v && (v.op.length || v.ed.length)) { done = true; resolve(v); return }
+                        if (v && (v.op.length || v.ed.length)) {
+                            results.push({ v: v, i: i })
+                            if (!timer) { timer = true; ctx.setTimeout(finish, 2500) }
+                            return
+                        }
                         empty = empty || v
                     }, (e) => { problems.push(clean(e && e.message)) }).then(() => {
                         left--
-                        if (!done && left === 0) {
-                            done = true
-                            if (empty) resolve(empty)
-                            else reject(new Error(problems.filter((x) => x).join(" | ") || "no answer"))
-                        }
+                        if (!done && left === 0) finish()
                     })
                 })
             })
@@ -437,7 +453,7 @@ function init() {
         const themeCache = {}
         async function themes(malId, names, anilistId) {
             if (themeCache[malId]) return themeCache[malId]
-            const saved = readStore("themes2-" + malId, null)
+            const saved = readStore("themes3-" + malId, null)
             if (saved && saved.at && Date.now() - saved.at < 7 * 24 * 3600 * 1000) {
                 themeCache[malId] = saved.data
                 return saved.data
@@ -450,7 +466,7 @@ function init() {
             catch (e) { failure = e }
             if (data.op.length || data.ed.length) {
                 themeCache[malId] = data
-                writeStore("themes2-" + malId, { at: Date.now(), data: data })
+                writeStore("themes3-" + malId, { at: Date.now(), data: data })
                 return data
             }
             // nothing anywhere: songs another user shared
