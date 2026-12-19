@@ -48,6 +48,9 @@ function init() {
             button: saved.button !== false, // the OP / ED button on anime pages
             skip: saved.skip !== false,     // fill in missing skip times
             name: clean(saved.name),        // the name shown as "contributed by"
+            persist: saved.persist !== false, // keep hand-made marks for the next episodes of the anime
+            keyOp: clean(saved.keyOp) || "o",  // hotkey that marks the opening
+            keyEd: clean(saved.keyEd) || "u",  // hotkey that marks the ending
         }
         const saveSettings = () => writeStore("settings", settings)
 
@@ -634,15 +637,15 @@ function init() {
             dbWrite(d)
         }
         // keeps what a source found for one episode; never overwrites a time already stored
-        function dbSaveTimes(media, epNum, op, ed, source, duration) {
+        function dbSaveTimes(media, epNum, op, ed, source, duration, force) {
             if (!media || !(epNum > 0) || (!op && !ed)) return
             const d = dbRead()
             const e = dbEntry(d, media)
             const rec = e.episodes[String(epNum)] || {}
             let changed = false
             const stamp = (t) => ({ startTime: Math.round(t.startTime * 10) / 10, endTime: Math.round(t.endTime * 10) / 10, source: source, by: contributor(), at: Date.now(), duration: duration > 60 ? Math.round(duration) : 0 })
-            if (op && !rec.op) { rec.op = stamp(op); changed = true }
-            if (ed && !rec.ed) { rec.ed = stamp(ed); changed = true }
+            if (op && (force || !rec.op)) { rec.op = stamp(op); changed = true }
+            if (ed && (force || !rec.ed)) { rec.ed = stamp(ed); changed = true }
             if (!changed) return
             e.episodes[String(epNum)] = rec
             e.updated = Date.now()
@@ -672,11 +675,162 @@ function init() {
             return out
         }
         let lastRun = ""
+        // ------------------------------------------------------------ marks made by hand
+        // marks: the start / end being picked in the episode that is playing
+        let marks = { op: { s: null, e: null }, ed: { s: null, e: null } }
+        let curInfo = null // { media, epNum, dur, title }
+        let fmMsg = ""
+        let manualNow = {} // intervals applied by hand to the episode that is loading
+        let lastFm = ""
+        const KIND_NAME = { op: "Opening", ed: "Ending" }
+
+        function parseTime(v) {
+            const t = clean(v).trim()
+            if (!t) return NaN
+            if (/^\d+(\.\d+)?$/.test(t)) return Number(t)
+            const m = t.match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/)
+            if (!m) return NaN
+            return (Number(m[1] || 0) * 3600) + Number(m[2]) * 60 + Number(m[3])
+        }
+        function say(text) {
+            fmMsg = text
+            try { ctx.videoCore.showMessage(text, 3500) } catch (e) {}
+            pushFm()
+        }
+        async function applySkip(kind, interval) {
+            let cur = null
+            const got = await soft(ctx.videoCore.getSkipData(), 3000)
+            if (got && got !== TIMEOUT) cur = got
+            const next = { op: (cur && cur.op) || null, ed: (cur && cur.ed) || null }
+            next[kind] = { interval: interval }
+            ctx.videoCore.setSkipData(next)
+        }
+        function manualOf(media) {
+            const e = media && dbRead().anime[String(media.id)]
+            return (e && e.manual) || {}
+        }
+        function saveManualDefault(media, kind, iv) {
+            const d = dbRead()
+            const e = dbEntry(d, media)
+            e.manual = e.manual || {}
+            e.manual[kind] = { startTime: iv.startTime, endTime: iv.endTime, by: contributor(), at: Date.now() }
+            dbWrite(d)
+        }
+        function commitMark(kind, s, e) {
+            if (!curInfo) return say("Play an episode first.")
+            const iv = { startTime: Math.round(s * 10) / 10, endTime: Math.round(e * 10) / 10 }
+            applySkip(kind, iv).catch(() => {})
+            dbSaveTimes(curInfo.media, curInfo.epNum, kind === "op" ? iv : null, kind === "ed" ? iv : null, "Manual", curInfo.dur, true)
+            if (settings.persist) saveManualDefault(curInfo.media, kind, iv)
+            marks[kind] = { s: null, e: null }
+            manualNow = Object.assign({}, manualNow); manualNow[kind] = iv
+            say(KIND_NAME[kind] + " saved: " + mmss(iv.startTime) + " - " + mmss(iv.endTime) + (settings.persist ? " (kept for the next episodes)" : ""))
+        }
+        // one press / click = one point: the first is the start, the second is the end
+        function markPoint(kind, t) {
+            if (!curInfo) return say("Play an episode first.")
+            if (!(t >= 0)) return
+            const m = marks[kind]
+            if (m.s === null || m.e !== null) { marks[kind] = { s: t, e: null }; return say(KIND_NAME[kind] + " start " + mmss(t) + ". Mark the end next.") }
+            if (t <= m.s + 1) { marks[kind] = { s: t, e: null }; return say(KIND_NAME[kind] + " start moved to " + mmss(t) + ". Mark the end next.") }
+            commitMark(kind, m.s, t)
+        }
+        function manualInput(p) {
+            if (!curInfo) return say("Play an episode first.")
+            let done = 0
+            for (const kind of ["op", "ed"]) {
+                const a = clean(p[kind + "S"]).trim(), b = clean(p[kind + "E"]).trim()
+                if (!a && !b) continue
+                const s = parseTime(a), e = parseTime(b)
+                if (!(s >= 0) || !(e >= 0)) return say(KIND_NAME[kind] + ": type the times like 1:23 or 83.")
+                if (e <= s) return say(KIND_NAME[kind] + ": the end must be after the start.")
+                commitMark(kind, s, e)
+                done++
+            }
+            if (!done) say("Type a start and an end first.")
+        }
+        function clearMarks() {
+            marks = { op: { s: null, e: null }, ed: { s: null, e: null } }
+            if (curInfo) {
+                const d = dbRead()
+                const e = d.anime[String(curInfo.media.id)]
+                if (e) {
+                    const rec = e.episodes[String(curInfo.epNum)]
+                    if (rec) {
+                        if (rec.op && rec.op.source === "Manual") delete rec.op
+                        if (rec.ed && rec.ed.source === "Manual") delete rec.ed
+                        if (!rec.op && !rec.ed) delete e.episodes[String(curInfo.epNum)]
+                    }
+                    delete e.manual
+                    dbWrite(d)
+                }
+            }
+            say("Marks cleared. Reopen the episode to load the other sources again.")
+        }
+        // marks saved by hand for this very episode are applied first
+        async function applyManualEpisode(info) {
+            const media = info && info.media
+            const ep = info && info.episode
+            if (!media || !ep) return {}
+            const epNum = Number(ep.progressNumber || ep.episodeNumber)
+            const e = dbRead().anime[String(media.id)]
+            const rec = e && e.episodes[String(epNum)]
+            const out = {}
+            if (!rec) return out
+            for (const kind of ["op", "ed"]) {
+                if (rec[kind] && rec[kind].source === "Manual") {
+                    out[kind] = { startTime: rec[kind].startTime, endTime: rec[kind].endTime }
+                }
+            }
+            if (out.op || out.ed) {
+                let cur = null
+                const got = await soft(ctx.videoCore.getSkipData(), 3000)
+                if (got && got !== TIMEOUT) cur = got
+                ctx.videoCore.setSkipData({
+                    op: out.op ? { interval: out.op } : (cur && cur.op) || null,
+                    ed: out.ed ? { interval: out.ed } : (cur && cur.ed) || null,
+                })
+            }
+            return out
+        }
+
+        function fmSnapshot() {
+            const media = curInfo && curInfo.media
+            const e = media && dbRead().anime[String(media.id)]
+            const rec = (e && curInfo && e.episodes[String(curInfo.epNum)]) || {}
+            const iv = (x) => x ? { s: x.startTime, e: x.endTime } : null
+            const man = (e && e.manual) || {}
+            return JSON.stringify({
+                epKey: curInfo ? media.id + ":" + curInfo.epNum : "",
+                title: curInfo ? curInfo.title : "",
+                ep: curInfo ? curInfo.epNum : 0,
+                persist: settings.persist,
+                keyOp: settings.keyOp,
+                keyEd: settings.keyEd,
+                marks: marks,
+                saved: { op: iv(rec.op), ed: iv(rec.ed) },
+                def: { op: iv(man.op), ed: iv(man.ed) },
+                msg: fmMsg,
+            })
+        }
+        async function pushFm() {
+            try {
+                const json = fmSnapshot()
+                if (json === lastFm) return
+                const el = await soft(ctx.dom.queryOne(BRIDGE), 3000)
+                if (!el || el === TIMEOUT) return
+                el.setAttribute("data-fm", json)
+                lastFm = json
+            }
+            catch (e) {}
+        }
+        ctx.setInterval(() => { pushFm() }, 2000)
+
         async function fillSkipData(info) {
             if (!info || !settings.skip) return
             const media = info.media
             const ep = info.episode
-            if (!media || !media.idMal || !ep) return
+            if (!media || !ep) return
             const epNum = Number(ep.progressNumber || ep.episodeNumber)
             if (!(epNum > 0)) return
             const runKey = info.id + ":" + media.id + ":" + epNum
@@ -687,8 +841,9 @@ function init() {
             let current = undefined
             const got = await soft(ctx.videoCore.getSkipData(), 3000)
             if (got && got !== TIMEOUT) current = got
-            const hasOp = !!have.op || !!(current && current.op)
-            const hasEd = !!have.ed || !!(current && current.ed)
+            const man0 = manualNow
+            const hasOp = !!have.op || !!(current && current.op) || !!man0.op
+            const hasEd = !!have.ed || !!(current && current.ed) || !!man0.ed
             const dur0 = Number(info.mkvMetadata && info.mkvMetadata.duration) || 0
             // what the file or Seanime already knows goes in the database
             try {
@@ -699,7 +854,7 @@ function init() {
             if (hasOp && hasEd) return
 
             let found = { op: [], ed: [] }
-            try { found = await aniskip(media.idMal, epNum) }
+            try { if (media.idMal) found = await aniskip(media.idMal, epNum) }
             catch (e) { console.log("Find OP and END: AniSkip failed: " + String(e && e.message ? e.message : e)) }
             let op = !hasOp && found.op.length ? found.op[0] : null
             let ed = !hasEd && found.ed.length ? found.ed[0] : null
@@ -726,13 +881,24 @@ function init() {
                     }
                 } catch (e) {}
             }
+            // marks made by hand in an earlier episode of this anime (when "keep my marks" is on)
+            if (settings.persist && ((!hasOp && !op) || (!hasEd && !ed))) {
+                try {
+                    const man = manualOf(media)
+                    let used = false
+                    if (!hasOp && !op && man.op) { op = { startTime: man.op.startTime, endTime: man.op.endTime }; used = true }
+                    if (!hasEd && !ed && man.ed) { ed = { startTime: man.ed.startTime, endTime: man.ed.endTime }; used = true }
+                    if (used && !found.op.length && !found.ed.length) from = "your saved marks"
+                }
+                catch (e) {}
+            }
             if (!op && !ed) {
                 try { ctx.videoCore.showMessage("Find OP and END: no skip times found for this episode (AniSkip, Open Anime Timestamps and your Songs database)", 3500) } catch (e) {}
                 return
             }
             ctx.videoCore.setSkipData({
-                op: op ? { interval: op } : (current && current.op) || (have.op ? { interval: have.op } : null),
-                ed: ed ? { interval: ed } : (current && current.ed) || (have.ed ? { interval: have.ed } : null),
+                op: op ? { interval: op } : man0.op ? { interval: man0.op } : (current && current.op) || (have.op ? { interval: have.op } : null),
+                ed: ed ? { interval: ed } : man0.ed ? { interval: man0.ed } : (current && current.ed) || (have.ed ? { interval: have.ed } : null),
             })
             const parts = []
             if (from === "Songs database") { op = op && { startTime: op.startTime, endTime: op.endTime }; ed = ed && { startTime: ed.startTime, endTime: ed.endTime } }
@@ -850,7 +1016,7 @@ function init() {
 
         // ------------------------------------------------------------ the page script (clicks are handled in the page, instantly)
         function fopClient() {
-            var VERSION = "3"
+            var VERSION = "4"
             if (window.__fopClient === VERSION) return
             if (typeof window.__fopDispose === "function") { try { window.__fopDispose() } catch (e) {} }
             window.__fopClient = VERSION
@@ -917,8 +1083,173 @@ function init() {
                 if (/^https:\/\/www\.youtube\.com\//.test(u)) window.open(u, "_blank", "noopener")
                 lastOpen = ""
             }
+            // ---- marking by hand: hotkeys, the seek bar, and the Preferences tab
+            var FM = null
+            var fmRaw = ""
+            var armed = ""
+            var swallowUntil = 0
+            var fmForm = { opS: "", opE: "", edS: "", edE: "", key: "" }
+            var fmStyle = document.createElement("style")
+            fmStyle.textContent = "html[data-fop-armed] [data-vc-element=\"time-range\"]{outline:2px solid #f59e0b!important;outline-offset:3px;border-radius:.4rem;cursor:crosshair!important}"
+            document.head.appendChild(fmStyle)
+            function fmRead() {
+                try {
+                    var b = document.querySelector("[data-fop-bridge]")
+                    var raw = b ? b.getAttribute("data-fm") || "" : ""
+                    if (raw === fmRaw) return false
+                    fmRaw = raw
+                    FM = raw ? JSON.parse(raw) : null
+                    return true
+                } catch (e) { return false }
+            }
+            function fmVideo() { return document.querySelector("video[data-vc-element=\"video\"]") }
+            function fmMmss(x) { x = Math.round(x); return Math.floor(x / 60) + ":" + ("0" + (x % 60)).slice(-2) }
+            function setArmed(k) {
+                armed = k
+                if (k) document.documentElement.setAttribute("data-fop-armed", k)
+                else document.documentElement.removeAttribute("data-fop-armed")
+            }
+            function fmMark(kind, t) { send("mark", JSON.stringify({ kind: kind, t: Math.round(t * 10) / 10 })) }
+            function fmKey(e) {
+                try {
+                    if (!FM || e.ctrlKey || e.altKey || e.metaKey) return
+                    var t = e.target
+                    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return
+                    var k = String(e.key || "").toLowerCase()
+                    var kind = k === FM.keyOp ? "op" : k === FM.keyEd ? "ed" : ""
+                    if (!kind) return
+                    var v = fmVideo()
+                    if (!v) return
+                    e.preventDefault()
+                    e.stopPropagation()
+                    if (e.repeat) return
+                    if (e.shiftKey) { setArmed(armed === kind ? "" : kind); send("arm", armed || "off"); return }
+                    setArmed("")
+                    fmMark(kind, v.currentTime)
+                } catch (er) {}
+            }
+            function fmPointer(e) {
+                if (!armed && Date.now() > swallowUntil) return
+                var tr = e.target && e.target.closest ? e.target.closest("[data-vc-element=\"time-range\"]") : null
+                if (!tr) return
+                e.preventDefault()
+                e.stopPropagation()
+                if (!armed || e.type !== "pointerdown") return
+                var v = fmVideo()
+                if (!v || !(v.duration > 0)) return
+                var r = tr.getBoundingClientRect()
+                var f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
+                var kind = armed
+                setArmed("")
+                swallowUntil = Date.now() + 700
+                send("arm", "off")
+                fmMark(kind, f * v.duration)
+            }
+            document.addEventListener("keydown", fmKey, true)
+            var PTR = ["pointerdown", "pointerup", "mousedown", "mouseup", "click"]
+            PTR.forEach(function (n) { document.addEventListener(n, fmPointer, true) })
+
+            function fmEsc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c] }) }
+            var KEYS = ["o", "u", "l", "g", "y", "x", "c", "v", "t", "r", "w"]
+            function fmIv(x) { return x ? fmMmss(x.s) + " - " + fmMmss(x.e) : "" }
+            function fmDraw(p, force) {
+                var changed = fmRead()
+                if (!changed && !force) return
+                if (!force && p.contains(document.activeElement) && document.activeElement.tagName === "INPUT" && document.activeElement.type === "text") return
+                if (FM && fmForm.key !== FM.epKey) {
+                    fmForm = { opS: FM.saved.op ? fmMmss(FM.saved.op.s) : "", opE: FM.saved.op ? fmMmss(FM.saved.op.e) : "", edS: FM.saved.ed ? fmMmss(FM.saved.ed.s) : "", edE: FM.saved.ed ? fmMmss(FM.saved.ed.e) : "", key: FM.epKey }
+                }
+                var box = "background:#000;color:#fff;border:1px solid rgba(255,255,255,.2);border-radius:.5rem;padding:.4rem .6rem;font:inherit;"
+                var btn = "padding:.4rem .9rem;border-radius:.6rem;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.06);color:#fff;font-weight:600;cursor:pointer;"
+                var dim = "font-size:.78rem;color:#a1a1aa;"
+                var h = "<div style=\"font-weight:600;color:#e4e4e7\">Find OP and END: mark the opening and ending</div>"
+                if (!FM || !FM.title) h += "<div style=\"" + dim + "\">Play an episode, then open this tab.</div>"
+                else h += "<div style=\"" + dim + "\">" + fmEsc(FM.title) + " - episode " + FM.ep + "</div>"
+                h += "<label style=\"display:flex;gap:.6rem;align-items:flex-start;cursor:pointer\"><input type=\"checkbox\" data-fm-persist" + (FM && FM.persist ? " checked" : "") + " style=\"margin-top:.2rem\"><span><span style=\"font-weight:600;color:#e4e4e7\">Keep my marks for the next episodes</span><br><span style=\"" + dim + "\">On: the opening and ending you mark are used again in the other episodes of this anime when no source has times. Off: they are cleared at every episode.</span></span></label>"
+                if (FM) {
+                    function sel(name, cur) { return "<select data-fm-" + name + " style=\"" + box + "\">" + KEYS.map(function (k) { return "<option value=\"" + k + "\"" + (k === cur ? " selected" : "") + ">" + k.toUpperCase() + "</option>" }).join("") + "</select>" }
+                    h += "<div style=\"display:flex;gap:1rem;flex-wrap:wrap;align-items:center\"><span>Opening key " + sel("keyop", FM.keyOp) + "</span><span>Ending key " + sel("keyed", FM.keyEd) + "</span></div>"
+                    h += "<div style=\"" + dim + "\">In the player, press the key at the start of the opening and again at its end. Shift + the key instead lets you click on the seek bar where it starts, then where it ends.</div>"
+                    ;["op", "ed"].forEach(function (k) {
+                        var name = k === "op" ? "Opening" : "Ending"
+                        var m = FM.marks[k]
+                        var st = FM.saved[k] ? "saved " + fmIv(FM.saved[k]) : m.s !== null ? "start at " + fmMmss(m.s) + ", waiting for the end" : "not marked"
+                        var d = FM.def[k] ? " | kept for next episodes: " + fmIv(FM.def[k]) : ""
+                        h += "<div style=\"display:flex;flex-direction:column;gap:.35rem;padding:.7rem .9rem;border:1px solid rgba(255,255,255,.1);border-radius:.7rem;background:rgba(255,255,255,.03)\"><div style=\"font-weight:600;color:#e4e4e7\">" + name + " <span style=\"" + dim + "font-weight:400\">" + fmEsc(st + d) + "</span></div>"
+                            + "<div style=\"display:flex;gap:.5rem;align-items:center;flex-wrap:wrap\">Start <input type=\"text\" data-fm-in=\"" + k + "S\" value=\"" + fmEsc(fmForm[k + "S"]) + "\" placeholder=\"1:23\" style=\"" + box + "width:5rem\"><button type=\"button\" data-fm-now=\"" + k + "S\" style=\"" + btn + "padding:.3rem .6rem\">Now</button>"
+                            + " End <input type=\"text\" data-fm-in=\"" + k + "E\" value=\"" + fmEsc(fmForm[k + "E"]) + "\" placeholder=\"2:53\" style=\"" + box + "width:5rem\"><button type=\"button\" data-fm-now=\"" + k + "E\" style=\"" + btn + "padding:.3rem .6rem\">Now</button></div></div>"
+                    })
+                    h += "<div style=\"display:flex;gap:.6rem;flex-wrap:wrap\"><button type=\"button\" data-fm-save style=\"" + btn + "background:#6152df\">Save for this episode</button><button type=\"button\" data-fm-clear style=\"" + btn + "\">Clear my marks</button></div>"
+                    if (FM.msg) h += "<div style=\"font-size:.85rem;color:#4ade80\">" + fmEsc(FM.msg) + "</div>"
+                    h += "<div style=\"" + dim + "\">Times are typed as minutes:seconds (1:23) or seconds (83).</div>"
+                }
+                p.innerHTML = h
+                function prefs() {
+                    var c = p.querySelector("[data-fm-persist]"), a = p.querySelector("[data-fm-keyop]"), b = p.querySelector("[data-fm-keyed]")
+                    send("pref", JSON.stringify({ persist: c ? c.checked : true, keyOp: a ? a.value : "o", keyEd: b ? b.value : "u" }))
+                }
+                Array.prototype.forEach.call(p.querySelectorAll("[data-fm-persist],[data-fm-keyop],[data-fm-keyed]"), function (el) { el.addEventListener("change", prefs) })
+                Array.prototype.forEach.call(p.querySelectorAll("[data-fm-in]"), function (el) { el.addEventListener("input", function () { fmForm[el.getAttribute("data-fm-in")] = el.value }) })
+                Array.prototype.forEach.call(p.querySelectorAll("[data-fm-now]"), function (el) {
+                    el.addEventListener("click", function () {
+                        var v = fmVideo(), key = el.getAttribute("data-fm-now")
+                        if (!v) return
+                        fmForm[key] = fmMmss(v.currentTime)
+                        var i = p.querySelector("[data-fm-in=\"" + key + "\"]")
+                        if (i) i.value = fmForm[key]
+                    })
+                })
+                var sv = p.querySelector("[data-fm-save]")
+                if (sv) sv.addEventListener("click", function () { send("manual", JSON.stringify({ opS: fmForm.opS, opE: fmForm.opE, edS: fmForm.edS, edE: fmForm.edE })) })
+                var cl = p.querySelector("[data-fm-clear]")
+                if (cl) cl.addEventListener("click", function () { fmForm.key = ""; send("clearmarks", "") })
+            }
+            function fmPanel() {
+                var p = document.createElement("div")
+                p.setAttribute("data-fop-panel", "")
+                p.style.cssText = "display:flex;flex-direction:column;gap:.7rem;margin-top:1rem;max-width:42rem"
+                fmDraw(p, true)
+                return p
+            }
+            function fmTabs() {
+                try {
+                    var list = document.querySelector("[role=dialog] [role=tablist]")
+                    if (!list || list.textContent.indexOf("Keyboard Shortcuts") < 0 || list.querySelector("[data-fop-tab]")) return
+                    var base = list.querySelector("[role=tab]:not([data-sub-tab]):not([data-ept-tab]):not([data-fop-tab])")
+                    if (!base) return
+                    var tab = base.cloneNode(true)
+                    Array.prototype.slice.call(tab.attributes).forEach(function (a) { if (/^data-[a-z]+-tab$/.test(a.name)) tab.removeAttribute(a.name) })
+                    tab.setAttribute("data-fop-tab", "")
+                    tab.removeAttribute("id"); tab.removeAttribute("aria-controls")
+                    tab.setAttribute("data-state", "inactive"); tab.setAttribute("aria-selected", "false")
+                    tab.textContent = "Find OP and END"
+                    list.appendChild(tab)
+                    var hidden = null
+                    function close() {
+                        var pn = document.querySelector("[data-fop-panel]")
+                        if (pn) pn.remove()
+                        if (hidden) { hidden.style.display = ""; hidden = null }
+                        tab.setAttribute("data-state", "inactive"); tab.setAttribute("aria-selected", "false")
+                    }
+                    list.addEventListener("mousedown", function (e) { if (!e.target.closest("[data-fop-tab]")) close() }, true)
+                    tab.addEventListener("click", function (e) {
+                        e.preventDefault(); e.stopPropagation()
+                        if (document.querySelector("[data-fop-panel]")) return
+                        Array.prototype.forEach.call(list.querySelectorAll("[role=tab]"), function (t) { if (t !== tab) { t.setAttribute("data-state", "inactive"); t.setAttribute("aria-selected", "false") } })
+                        tab.setAttribute("data-state", "active"); tab.setAttribute("aria-selected", "true")
+                        var curP = list.parentElement.querySelector("[role=tabpanel]:not([hidden])")
+                        if (curP) { curP.style.display = "none"; hidden = curP }
+                        fmRaw = ""
+                        list.insertAdjacentElement("afterend", fmPanel())
+                    })
+                } catch (e) {}
+            }
+            var fmTabTimer = setInterval(fmTabs, 600)
+            var fmDrawTimer = setInterval(function () { fmRead(); var p = document.querySelector("[data-fop-panel]"); if (p) fmDraw(p, false) }, 500)
+            var fmReadTimer = setInterval(fmRead, 700)
+
             var pollTimer = setInterval(function () { poll(); pollOpen() }, 300)
-            window.__fopDispose = function () { clearInterval(pollTimer); document.removeEventListener("click", onClick, true); window.__fopClient = null }
+            window.__fopDispose = function () { clearInterval(fmTabTimer); clearInterval(fmDrawTimer); clearInterval(fmReadTimer); document.removeEventListener("keydown", fmKey, true); PTR.forEach(function (n) { document.removeEventListener(n, fmPointer, true) }); fmStyle.remove(); setArmed(""); Array.prototype.forEach.call(document.querySelectorAll("[data-fop-tab],[data-fop-panel]"), function (x) { x.remove() }); clearInterval(pollTimer); document.removeEventListener("click", onClick, true); window.__fopClient = null }
         }
 
         let setupRunning = false
@@ -955,6 +1286,25 @@ function init() {
         }
 
         function handle(act, arg) {
+            if (act === "mark") { try { const p = JSON.parse(arg); markPoint(p.kind === "ed" ? "ed" : "op", Number(p.t)) } catch (e) {} return }
+            if (act === "arm") { if (arg === "op" || arg === "ed") say("Click the seek bar where the " + KIND_NAME[arg].toLowerCase() + " " + (marks[arg].s === null || marks[arg].e !== null ? "starts" : "ends") + ".") ; return }
+            if (act === "manual") { try { manualInput(JSON.parse(arg)) } catch (e) {} return }
+            if (act === "clearmarks") { clearMarks(); return }
+            if (act === "pref") {
+                try {
+                    const p = JSON.parse(arg)
+                    settings.persist = !!p.persist
+                    const ok = (k) => /^[a-z\[\]]$/.test(clean(k))
+                    if (ok(p.keyOp)) settings.keyOp = p.keyOp
+                    if (ok(p.keyEd)) settings.keyEd = p.keyEd
+                    if (settings.keyOp === settings.keyEd) settings.keyEd = settings.keyOp === "u" ? "o" : "u"
+                    saveSettings()
+                    if (!settings.persist && curInfo) { const d = dbRead(); const e = d.anime[String(curInfo.media.id)]; if (e && e.manual) { delete e.manual; dbWrite(d) } }
+                    lastFm = ""
+                    pushFm()
+                } catch (e) {}
+                return
+            }
             if (act === "retry") {
                 const id = Number(arg) || currentId()
                 const s = states[id]
@@ -1069,6 +1419,7 @@ function init() {
                 + "h1{font-size:1.6rem;margin:0 0 .25rem}.sub{color:#a1a1aa;margin-bottom:1rem}"
                 + "input{width:100%;max-width:26rem;padding:.5rem .7rem;border-radius:.6rem;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);color:inherit;margin-bottom:1rem}"
                 + "details{border:1px solid rgba(255,255,255,.08);border-radius:.7rem;background:rgba(255,255,255,.04);margin-bottom:.6rem;padding:.2rem .8rem}"
+                + "details.eps{border:0;background:transparent;margin:.4rem 0 0;padding:0}summary.s2{font-size:.8rem;text-transform:uppercase;letter-spacing:.05em;color:#a1a1aa;padding:.3rem 0}summary.s2 small{font-weight:400}"
                 + "summary{cursor:pointer;padding:.55rem 0;font-weight:600;display:flex;gap:.6rem;align-items:center}summary small{color:#a1a1aa;font-weight:400}"
                 + "h3{font-size:.8rem;text-transform:uppercase;letter-spacing:.05em;color:#a1a1aa;margin:.7rem 0 .3rem}"
                 + ".row{display:flex;gap:.6rem;align-items:center;padding:.25rem 0;border-top:1px solid rgba(255,255,255,.05);flex-wrap:wrap}"
@@ -1077,7 +1428,7 @@ function init() {
                 + "button{padding:.3rem .7rem;border-radius:.5rem;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);color:inherit;cursor:pointer;margin:.5rem 0}"
                 + "</style></head><body><h1>Songs database</h1><div class=\"sub\">Openings, endings and skip times saved while you watch. Stored on this computer.</div>"
                 + "<input id=\"q\" placeholder=\"Search anime or song\"><div id=\"out\"></div><script>"
-                + "var D=null,open={};"
+                + "var D=null,open={},openEps={};"
                 + "function esc(s){return String(s==null?'':s).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]})}"
                 + "function mm(x){x=Math.round(x);return Math.floor(x/60)+':'+('0'+(x%60)).slice(-2)}"
                 + "function when(t){return t?new Date(t).toLocaleDateString():''}"
@@ -1086,11 +1437,11 @@ function init() {
                 + "D.forEach(function(a){var hay=(a.title+' '+a.themes.map(function(t){return t.title+' '+t.artist}).join(' ')).toLowerCase();if(q&&hay.indexOf(q)<0)return;"
                 + "h+='<details data-id=\"'+a.id+'\"'+(open[a.id]?' open':'')+'><summary>'+esc(a.title)+' <small>'+a.themes.length+' songs, '+a.eps.length+' episodes</small></summary>';"
                 + "if(a.themes.length){h+='<h3>Songs</h3>';a.themes.forEach(function(t){h+='<div class=\"row\"><span class=\"tag\">'+esc(t.label)+'</span><span>'+esc(t.title)+(t.artist?' <span class=\"dim\">- '+esc(t.artist)+'</span>':'')+'</span>'+'<a href=\"#\" data-yt=\"'+esc(t.link||(\'https://www.youtube.com/results?search_query=\'+encodeURIComponent(t.title+\' \'+(t.artist||\'\')+\' \'+a.title)))+'\">'+(t.link?'YouTube video':'Search on YouTube')+'</a>'+'</div>';});}"
-                + "if(a.eps.length){h+='<h3>Skip times per episode</h3>';a.eps.forEach(function(e){var p=[];if(e.op)p.push('OP '+mm(e.op.startTime)+' - '+mm(e.op.endTime));if(e.ed)p.push('ED '+mm(e.ed.startTime)+' - '+mm(e.ed.endTime));"
-                + "var src=(e.op||e.ed);h+='<div class=\"row\"><span class=\"tag\">Ep '+esc(e.n)+'</span><span>'+p.join('  |  ')+'</span><span class=\"dim\">'+esc(src.source)+' - contributed by '+esc(src.by)+' - '+when(src.at)+'</span></div>';});}"
+                + "if(a.eps.length){h+='<details class=\"eps\" data-eps=\"'+a.id+'\"'+(openEps[a.id]?' open':'')+'><summary class=\"s2\">Skip times per episode <small>('+a.eps.length+')</small></summary>';a.eps.forEach(function(e){var p=[];if(e.op)p.push('OP '+mm(e.op.startTime)+' - '+mm(e.op.endTime));if(e.ed)p.push('ED '+mm(e.ed.startTime)+' - '+mm(e.ed.endTime));"
+                + "var src=(e.op||e.ed);h+='<div class=\"row\"><span class=\"tag\">Ep '+esc(e.n)+'</span><span>'+p.join('  |  ')+'</span><span class=\"dim\">'+esc(src.source)+' - contributed by '+esc(src.by)+' - '+when(src.at)+'</span></div>';});h+='</details>';}"
                 + "h+='<button data-rm=\"'+a.id+'\">Remove from database</button></details>';});"
                 + "o.innerHTML=h||'<div class=\"dim\">No match.</div>';}"
-                + "document.getElementById('out').addEventListener('toggle',function(e){var d=e.target;if(d.dataset&&d.dataset.id)open[d.dataset.id]=d.open;},true);"
+                + "document.getElementById('out').addEventListener('toggle',function(e){var d=e.target;if(d.dataset&&d.dataset.id)open[d.dataset.id]=d.open;if(d.dataset&&d.dataset.eps)openEps[d.dataset.eps]=d.open;},true);"
                 + "document.getElementById('out').addEventListener('click',function(e){var y=e.target.closest('[data-yt]');if(y){e.preventDefault();window.webview.send('sdb:open',{url:y.getAttribute('data-yt')});return;}var b=e.target.closest('[data-rm]');if(b){if(b.dataset.sure==='1'){window.webview.send('sdb:remove',{id:Number(b.dataset.rm)});}else{b.dataset.sure='1';b.textContent='Click again to remove';}}});"
                 + "document.getElementById('q').addEventListener('input',draw);"
                 + "window.webview.on('sdb:data',function(d){D=d;draw();});window.webview.send('sdb:ready',{});"
@@ -1132,7 +1483,14 @@ function init() {
                 aniskip(s.malId, Number(ep)).then((r) => { s.skip = r; bump() }, () => {})
             }
             cur.set({ id: info.media.id, episode: Number(ep) || 0, rev: cur.get().rev + 1 })
-            fillSkipData(info).catch((e) => console.log("Find OP and END: " + String(e && e.message ? e.message : e)))
+            marks = { op: { s: null, e: null }, ed: { s: null, e: null } }
+            fmMsg = ""
+            curInfo = { media: info.media, epNum: Number(ep) || 0, dur: Number(info.mkvMetadata && info.mkvMetadata.duration) || 0, title: titleOf(info.media) }
+            // "clear every episode": hand-made marks are not carried over
+            if (!settings.persist) { try { const d = dbRead(); const e = d.anime[String(info.media.id)]; if (e && e.manual) { delete e.manual; dbWrite(d) } } catch (e) {} }
+            lastFm = ""
+            pushFm()
+            applyManualEpisode(info).catch(() => ({})).then((m) => { manualNow = m || {}; return fillSkipData(info) }).catch((e) => console.log("Find OP and END: " + String(e && e.message ? e.message : e)))
         })
     })
 }

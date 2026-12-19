@@ -20,8 +20,13 @@ Find OP and END adds an **OP / ED** button to every anime page with the songs of
 ### While you watch
 - When Seanime has no opening or ending to skip, the plugin looks the times up on AniSkip, then Open Anime Timestamps, then your own Songs database, and gives them to the player so the skip button appears. Chapters already in the file are kept.
 
+### Marking OP / ED yourself
+- **Hotkey:** press **O** at the start and again at the end of the opening, **U** for the ending (changeable). Shift+O / Shift+U instead arms the mark: click the player's seek bar where it starts, then where it ends.
+- **Typed times:** the player Preferences has a "Find OP and END" tab with start/end boxes (`1:23`, `83` or `h:mm:ss`) and "Now" buttons.
+- **Persist:** with "Keep my marks for the next episodes" on, your marks are reused on episodes that have no other times. Off, they apply to that episode only. Marks saved for an episode always win over AniSkip.
+
 ### Songs database page
-- A sidebar page listing every anime you have watched or opened: its songs and, per episode, the OP / ED times, where they came from and "contributed by <name>". Collapsible, searchable, with a remove button per anime. Stored on your computer; sharing between users is not built yet.
+- A sidebar page listing every anime you have watched or opened: its songs and, per episode, the OP / ED times, where they came from and "contributed by <name>". The per-episode skip times fold away. Searchable, with a remove button per anime. Stored on your computer; sharing between users is not built yet.
 
 ### Tray icon
 - The same list, switches to show the OP / ED button and to fill in missing skip times, and the name used for "contributed by" (empty = your AniList name).
@@ -74,6 +79,7 @@ Find OP and END adds an **OP / ED** button to every anime page with the songs of
 - Torrent chapters cannot be copied between sources: Seanime gives plugins no access to them.
 
 ## Changelog
+- **2.2.0** - Manual OP / ED marks (hotkeys, seek-bar clicks, typed times), a player Preferences tab for them with a keep-for-next-episodes option, and a collapsible per-episode list on the Songs database page. Skip times no longer require a MAL id for your own marks.
 - **2.1.0** - The Songs database page now links every song to YouTube: the video itself when it was found, otherwise a YouTube search for the song. Links open in your browser.
 - **2.0.2** - The MyAnimeList page is now also read as plain text when its layout isn't the expected one. This fixes anime whose songs are on MyAnimeList but showed "No openings or endings are listed" (checked against the Tensei Slime 4th Season and Dawang Raoming 3 pages).
 
