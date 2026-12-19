@@ -32,7 +32,7 @@ function init() {
         }
         const namesOf = (media) => {
             const t = (media && media.title) || {}
-            return [t.english, t.romaji, t.userPreferred].concat((media && media.synonyms) || []).map(clean).filter((x, i, a) => x && a.indexOf(x) === i).slice(0, 6)
+            return [t.english, t.romaji, t.userPreferred].concat((media && media.synonyms) || []).map(clean).filter((x, i, a) => x && a.indexOf(x) === i).slice(0, 12)
         }
         const readStore = (key, fallback) => {
             try {
@@ -51,6 +51,7 @@ function init() {
             persist: saved.persist !== false, // keep hand-made marks for the next episodes of the anime
             keyOp: clean(saved.keyOp) || "o",  // hotkey that marks the opening
             keyEd: clean(saved.keyEd) || "u",  // hotkey that marks the ending
+            keepAnime: saved.keepAnime !== false, // put the anime name in the YouTube search for a song
         }
         const saveSettings = () => writeStore("settings", settings)
 
@@ -366,6 +367,16 @@ function init() {
         // ------------------------------------------------------------ a direct video of each song
         // AnimeThemes gives a video link itself; otherwise the first YouTube result that looks like the song (not a full episode)
         const normTitle = (t) => clean(t).replace(/\([^)]*\)/g, " ").replace(/\[[^\]]*\]/g, " ")
+        // the short name of an anime (an abbreviation such as "Tensura" when AniList lists one), else its title
+        function shortName(names, title) {
+            const ok = (names || []).filter((n) => /^[A-Za-z0-9][A-Za-z0-9 :!?'.&-]*$/.test(n) && n.length >= 3 && n.length <= 14)
+            ok.sort((a, b) => a.length - b.length)
+            return ok[0] || clean(title)
+        }
+        // what is typed into YouTube: "<anime> <song> - <artist>" (without the anime when that option is off)
+        function ytQuery(song, artist, anime) {
+            return [settings.keepAnime ? clean(anime) : "", clean(song)].filter(Boolean).join(" ") + (clean(artist) ? " - " + clean(artist) : "")
+        }
         const cjkOf = (t) => (clean(t).match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+/g) || []).join("")
         const secs = (t) => clean(t).split(":").map(Number).reduce((a, x) => a * 60 + x, 0)
         const jsonText = (t) => { try { return JSON.parse('"' + t + '"') } catch (e) { return t } }
@@ -421,10 +432,10 @@ function init() {
             })
         }
         async function youtubeFind(theme, anime) {
-            const key = "yt-" + words(theme.title + " " + theme.artist).join("-").slice(0, 80)
+            const key = "yt-" + (settings.keepAnime ? "a-" : "n-") + words(theme.title + " " + theme.artist + " " + (settings.keepAnime ? anime : "")).join("-").slice(0, 90)
             const saved = readStore(key, null)
             if (saved && saved.at && Date.now() - saved.at < 30 * 24 * 3600 * 1000 && saved.url) return saved.url
-            const q = [normTitle(theme.title).trim() || theme.title, normTitle(theme.artist).trim(), anime].filter(Boolean).join(" ")
+            const q = ytQuery(normTitle(theme.title).trim() || theme.title, normTitle(theme.artist).trim(), anime)
             const enc = encodeURIComponent(q)
             const url = await firstVideo([
                 getText("https://www.youtube.com/results?search_query=" + enc + "&sp=EgIQAQ%3D%3D", "YouTube", { "Accept-Language": "en-US,en;q=0.9", "Cookie": "SOCS=CAI; CONSENT=YES+1" }).then((h) => pickBest(candidatesFromHtml(h), theme)),
@@ -534,7 +545,7 @@ function init() {
                 const data = await themesFull(s.malId, s.names || [s.title], id)
                 s.data = data
                 s.status = "ready"
-                try { dbSaveThemes({ id: Number(id), idMal: s.malId, title: { userPreferred: s.title } }, data) } catch (e) {}
+                try { dbSaveThemes({ id: Number(id), idMal: s.malId, title: { userPreferred: s.title }, short: shortName(s.names, s.title) }, data) } catch (e) {}
                 s.error = ""
             }
             catch (e) {
@@ -560,7 +571,7 @@ function init() {
                     if (t.link || t.tried) continue
                     t.tried = true
                     await new Promise((r) => ctx.setTimeout(r, 1500)) // a pause between look-ups: gentle on the network while you watch
-                    try { t.link = await youtubeFind(t, s.title) }
+                    try { t.link = await youtubeFind(t, shortName(s.names, s.title)) }
                     catch (e) { s.linkProblem = clean(e && e.message); console.log("Find OP and END: no video for " + t.title + ": " + s.linkProblem); bump(); scheduleBar(0, true) }
                     if (t.link) { bump(); scheduleBar(0, true) }
                 }
@@ -663,6 +674,7 @@ function init() {
             const e = dbEntry(d, media)
             const slim = (l) => l.map((t) => ({ label: t.label, title: t.title, artist: t.artist, link: t.link || "", ranges: t.ranges || [] }))
             e.themes = { op: slim(data.op), ed: slim(data.ed) }
+            if (media.short) e.short = clean(media.short)
             e.updated = Date.now()
             dbWrite(d)
         }
@@ -967,7 +979,7 @@ function init() {
             + ".fop-warn{padding:.6rem;font-size:.78rem;color:#fbbf24}.fop-err{padding:.6rem;font-size:.78rem;color:#f87171}"
             + "</style>"
 
-        const yt = (t, anime) => "https://www.youtube.com/results?search_query=" + encodeURIComponent([anime, t.title, t.artist].filter((x) => x).join(" "))
+        const yt = (t, anime) => "https://www.youtube.com/results?search_query=" + encodeURIComponent(ytQuery(t.title, t.artist, anime))
         const inRanges = (t, ep) => ep > 0 && (t.ranges || []).some((r) => ep >= r[0] && ep <= r[1])
 
         function barHtml(id) {
@@ -981,7 +993,7 @@ function init() {
                 const rows = []
                 const one = (t) => {
                     const sub = [t.artist, (t.ranges && t.ranges.length) ? "eps " + t.ranges.map((r) => r[0] === r[1] ? r[0] : r[0] + "-" + r[1]).join(", ") : ""].filter((x) => x).join(" | ")
-                    return "<div class=\"fop-row" + (inRanges(t, ep) ? " fop-now" : "") + "\" data-fop-act=\"yt\" data-fop-arg=\"" + esc(t.link || yt(t, s.title)) + "\" title=\"" + (t.link ? "Open the video" : "Search it on YouTube") + "\"><div><div class=\"fop-t\">" + esc(t.title || "Unknown title") + "</div>"
+                    return "<div class=\"fop-row" + (inRanges(t, ep) ? " fop-now" : "") + "\" data-fop-act=\"yt\" data-fop-arg=\"" + esc(t.link || yt(t, shortName(s.names, s.title))) + "\" title=\"" + (t.link ? "Open the video" : "Search it on YouTube") + "\"><div><div class=\"fop-t\">" + esc(t.title || "Unknown title") + "</div>"
                         + (sub ? "<div class=\"fop-s\">" + esc(sub) + "</div>" : "") + "</div><div style=\"display:flex;flex-direction:column;align-items:flex-end;gap:.25rem\"><span class=\"fop-tag" + (t.label.indexOf("ED") === 0 ? " fop-e" : "") + "\">" + esc(t.label) + "</span><span class=\"fop-yt\">" + (t.link ? "Video" : "Search") + "</span></div></div>"
                 }
                 s.data.op.forEach((t) => rows.push(one(t)))
@@ -1366,6 +1378,12 @@ function init() {
             saveSettings()
             scheduleBar(0, true)
         })
+        const keepRef = ctx.fieldRef(settings.keepAnime)
+        ctx.registerEventHandler("fop-keep", (event) => {
+            settings.keepAnime = !!(event && event.value !== undefined ? event.value : keepRef.current)
+            saveSettings()
+            pushPage()
+        })
         const nameRef = ctx.fieldRef(settings.name)
         ctx.registerEventHandler("fop-name", (event) => {
             settings.name = clean(event && event.value !== undefined ? event.value : nameRef.current).trim().slice(0, 40)
@@ -1394,6 +1412,7 @@ function init() {
             items.push(tray.div([], { style: { borderTop: "1px solid rgba(255,255,255,0.1)", marginTop: "0.25rem" } }))
             items.push(tray.switch("Show the OP / ED button on anime pages", { fieldRef: buttonRef, onChange: "fop-button", side: "right" }))
             items.push(tray.switch("Fill in missing skip times from AniSkip", { fieldRef: skipRef, onChange: "fop-skip", side: "right" }))
+            items.push(tray.switch("Keep the anime name in a song's YouTube search", { fieldRef: keepRef, onChange: "fop-keep", side: "right" }))
             items.push(tray.input({ label: "Your name on Songs database entries (empty = your AniList name)", fieldRef: nameRef, onChange: "fop-name", placeholder: contributor() }))
             return tray.stack(items, { gap: 3 })
         })
@@ -1665,7 +1684,7 @@ function init() {
                 + "var q=document.getElementById('q').value.toLowerCase();var h='';"
                 + "D.forEach(function(a){var hay=(a.title+' '+a.themes.map(function(t){return t.title+' '+t.artist}).join(' ')).toLowerCase();if(q&&hay.indexOf(q)<0)return;"
                 + "h+='<details data-id=\"'+a.id+'\"'+(open[a.id]?' open':'')+'><summary>'+esc(a.title)+' <small>'+a.themes.length+' songs, '+a.eps.length+' episodes</small></summary>';"
-                + "if(a.themes.length){h+='<h3>Songs</h3>';a.themes.forEach(function(t){h+='<div class=\"row\"><span class=\"tag\">'+esc(t.label)+'</span><span>'+esc(t.title)+(t.artist?' <span class=\"dim\">- '+esc(t.artist)+'</span>':'')+'</span>'+'<a href=\"#\" data-yt=\"'+esc(t.link||(\'https://www.youtube.com/results?search_query=\'+encodeURIComponent(t.title+\' \'+(t.artist||\'\')+\' \'+a.title)))+'\">'+(t.link?'YouTube video':'Search on YouTube')+'</a>'+'</div>';});}"
+                + "if(a.themes.length){h+='<h3>Songs</h3>';a.themes.forEach(function(t){h+='<div class=\"row\"><span class=\"tag\">'+esc(t.label)+'</span><span>'+esc(t.title)+(t.artist?' <span class=\"dim\">- '+esc(t.artist)+'</span>':'')+'</span>'+'<a href=\"#\" data-yt=\"'+esc(t.link||(\'https://www.youtube.com/results?search_query=\'+encodeURIComponent((S&&S.keepAnime===false?\'\':(a.short||a.title)+\' \')+t.title+(t.artist?\' - \'+t.artist:\'\'))))+'\">'+(t.link?'YouTube video':'Search on YouTube')+'</a>'+'</div>';});}"
                 + "if(a.eps.length){h+='<details class=\"eps\" data-eps=\"'+a.id+'\"'+(openEps[a.id]?' open':'')+'><summary class=\"s2\">Skip times per episode <small>('+a.eps.length+')</small></summary>';a.eps.forEach(function(e){var p=[];if(e.op)p.push('OP '+mm(e.op.startTime)+' - '+mm(e.op.endTime));if(e.ed)p.push('ED '+mm(e.ed.startTime)+' - '+mm(e.ed.endTime));"
                 + "var src=(e.op||e.ed);h+='<div class=\"row\"><span class=\"tag\">Ep '+esc(e.n)+'</span><span>'+p.join('  |  ')+'</span><span class=\"dim\">'+esc(src.source)+' - contributed by '+esc(src.by)+' - '+when(src.at)+'</span></div>';});h+='</details>';}"
                 + "h+='<button data-rm=\"'+a.id+'\">Remove from database</button></details>';});"
@@ -1684,9 +1703,9 @@ function init() {
             const list = Object.keys(d.anime).map((id) => {
                 const a = d.anime[id]
                 const eps = Object.keys(a.episodes).map((n) => ({ n: Number(n), op: a.episodes[n].op || null, ed: a.episodes[n].ed || null })).sort((x, y) => x.n - y.n)
-                return { id: Number(id), title: a.title, themes: [].concat(a.themes.op || [], a.themes.ed || []), eps: eps, updated: a.updated || 0 }
+                return { id: Number(id), title: a.title, short: a.short || a.title, themes: [].concat(a.themes.op || [], a.themes.ed || []), eps: eps, updated: a.updated || 0 }
             }).sort((x, y) => String(x.title).localeCompare(String(y.title)))
-            pageState.set({ list: list, share: { onEpisode: share.onEpisode, onAnime: share.onAnime, onStart: share.onStart, daily: share.daily, useShared: share.useShared, pullStart: share.pullStart, msg: share.msg, busy: sharing } })
+            pageState.set({ list: list, share: { onEpisode: share.onEpisode, onAnime: share.onAnime, onStart: share.onStart, daily: share.daily, useShared: share.useShared, pullStart: share.pullStart, keepAnime: settings.keepAnime, msg: share.msg, busy: sharing } })
         }
         wv.channel.on("sdb:ready", () => pushPage())
         wv.channel.on("sdb:open", async (p) => {
