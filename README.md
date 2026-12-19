@@ -68,10 +68,9 @@ Open **Songs database** in the sidebar and expand **Community sharing**. Everyth
 | --- | --- |
 | `playback` | Sees which episode is playing and sets the skip times. |
 | `storage` | Remembers song lists for a week, your settings and the Songs database. |
-| Network: `ycqkuszusmaivnjydocw.supabase.co` | The community database (only used when you use the sharing options). |
 | `anilist` | Reads the MyAnimeList id of the anime you are on. |
 | `database` | Reads your AniList username for "contributed by". |
-| Network | `api.aniskip.com`, `api.jikan.moe`, `api.animethemes.moe`, `myanimelist.net`, `anitousen.com` (songs and skip times), `www.youtube.com`, `pipedapi.kavin.rocks`, `api.piped.private.coffee` (song videos), `raw.githubusercontent.com` (Open Anime Timestamps file). Nothing else. |
+| Network | `api.aniskip.com`, `api.jikan.moe`, `api.animethemes.moe`, `myanimelist.net`, `anitousen.com` (songs and skip times), `www.youtube.com`, `pipedapi.kavin.rocks`, `api.piped.private.coffee` (song videos), `raw.githubusercontent.com` (Open Anime Timestamps file), `ycqkuszusmaivnjydocw.supabase.co` (the community database, only used with the sharing options). Nothing else. |
 | `dom-script-manipulation` (unsafe flag) | Runs a small script on the page so the button and its menu react on the first click. |
 
 ## How to use it
