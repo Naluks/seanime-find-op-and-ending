@@ -55,6 +55,11 @@ function init() {
             src: Object.assign({ mal: true, jikan: true, animethemes: true, anitousen: true, anison: true }, saved.src || {}), // song sites that are searched
         }
         const saveSettings = () => writeStore("settings", settings)
+        function reportText(report) {
+            let text = ""
+            for (let i = 0; i < report.length; i++) text += (i ? " · " : "") + report[i].name + " " + report[i].state
+            return text
+        }
 
         // a request that never answers must end with an error, never wait forever
         const timed = (promise, ms, what) => new Promise((resolve, reject) => {
@@ -1085,7 +1090,7 @@ function init() {
                 s.data.ed.forEach((t) => rows.push(one(t)))
                 if (s.linkProblem && rows.length && !rows.some((r) => r.indexOf("Open the video") > -1)) rows.push("<div class=\"fop-s\" style=\"padding:.4rem .6rem\">Could not look the videos up (" + esc(s.linkProblem.slice(0, 160)) + "), so the rows open a YouTube search.</div>")
                 body = rows.length ? rows.join("") : "<div class=\"fop-s\" style=\"padding:.6rem\">No openings or endings are listed for this anime.</div>"
-                if (rows.length && s.data && s.data.report) body += "<div class=\"fop-s\" style=\"padding:.4rem .6rem\">Sites: " + esc(s.data.report.map((r) => r.name + " " + r.state).join(" · ").slice(0, 400)) + "</div>"
+                if (rows.length && s.data && s.data.report) body += "<div class=\"fop-s\" style=\"padding:.4rem .6rem\">Sites: " + esc(reportText(s.data.report).slice(0, 400)) + "</div>"
                 if (s.skip && (s.skip.op.length || s.skip.ed.length)) {
                     const bits = []
                     s.skip.op.forEach((x) => bits.push("OP " + mmss(x.startTime) + "-" + mmss(x.endTime)))
@@ -1469,14 +1474,30 @@ function init() {
             saveSettings()
             pushPage()
         })
-        const SRC_NAMES = [["mal", "MyAnimeList"], ["jikan", "Jikan"], ["animethemes", "AnimeThemes"], ["anitousen", "anitousen"], ["anison", "anison.online"]]
-        const srcRefs = {}
-        SRC_NAMES.forEach((p) => {
-            srcRefs[p[0]] = ctx.fieldRef(settings.src[p[0]])
-            ctx.registerEventHandler("fop-src-" + p[0], (event) => {
-                settings.src[p[0]] = !!(event && event.value !== undefined ? event.value : srcRefs[p[0]].current)
-                saveSettings()
-            })
+        const srcRef_mal = ctx.fieldRef(settings.src.mal)
+        ctx.registerEventHandler("fop-src-mal", (event) => {
+            settings.src.mal = !!(event && event.value !== undefined ? event.value : srcRef_mal.current)
+            saveSettings()
+        })
+        const srcRef_jikan = ctx.fieldRef(settings.src.jikan)
+        ctx.registerEventHandler("fop-src-jikan", (event) => {
+            settings.src.jikan = !!(event && event.value !== undefined ? event.value : srcRef_jikan.current)
+            saveSettings()
+        })
+        const srcRef_animethemes = ctx.fieldRef(settings.src.animethemes)
+        ctx.registerEventHandler("fop-src-animethemes", (event) => {
+            settings.src.animethemes = !!(event && event.value !== undefined ? event.value : srcRef_animethemes.current)
+            saveSettings()
+        })
+        const srcRef_anitousen = ctx.fieldRef(settings.src.anitousen)
+        ctx.registerEventHandler("fop-src-anitousen", (event) => {
+            settings.src.anitousen = !!(event && event.value !== undefined ? event.value : srcRef_anitousen.current)
+            saveSettings()
+        })
+        const srcRef_anison = ctx.fieldRef(settings.src.anison)
+        ctx.registerEventHandler("fop-src-anison", (event) => {
+            settings.src.anison = !!(event && event.value !== undefined ? event.value : srcRef_anison.current)
+            saveSettings()
         })
         ctx.registerEventHandler("fop-refetch", () => {
             const id = currentId()
@@ -1499,7 +1520,7 @@ function init() {
                 else if (s.status === "nomal") items.push(tray.text("No MyAnimeList id on AniList for this anime.", { style: { color: "#f59e0b", fontSize: "0.8rem" } }))
                 else if (s.status === "loading") items.push(tray.text("Loading...", { style: { opacity: "0.6" } }))
                 else if (s.data) {
-                    if (s.data.report) items.push(tray.text("Sites: " + s.data.report.map((r) => r.name + " " + r.state).join(" · "), { style: { fontSize: "0.75rem", opacity: "0.7" } }))
+                    if (s.data.report) items.push(tray.text("Sites: " + reportText(s.data.report), { style: { fontSize: "0.75rem", opacity: "0.7" } }))
                     ;[].concat(s.data.op, s.data.ed).forEach((t) => {
                         items.push(tray.flex([
                             tray.badge(t.label, { intent: inRanges(t, s.episode) ? "success" : "gray", size: "sm" }),
@@ -1511,7 +1532,11 @@ function init() {
             else items.push(tray.text("Open an anime page and press the OP / ED button, or play an episode.", { style: { opacity: "0.6" } }))
             items.push(tray.div([], { style: { borderTop: "1px solid rgba(255,255,255,0.1)", marginTop: "0.25rem" } }))
             items.push(tray.text("Search the songs on these sites (turn off the ones that give wrong results):", { style: { fontSize: "0.8rem", opacity: "0.8" } }))
-            SRC_NAMES.forEach((p) => { items.push(tray.switch(p[1], { fieldRef: srcRefs[p[0]], onChange: "fop-src-" + p[0], side: "right" })) })
+            items.push(tray.switch("MyAnimeList", { fieldRef: srcRef_mal, onChange: "fop-src-mal", side: "right" }))
+            items.push(tray.switch("Jikan", { fieldRef: srcRef_jikan, onChange: "fop-src-jikan", side: "right" }))
+            items.push(tray.switch("AnimeThemes", { fieldRef: srcRef_animethemes, onChange: "fop-src-animethemes", side: "right" }))
+            items.push(tray.switch("anitousen", { fieldRef: srcRef_anitousen, onChange: "fop-src-anitousen", side: "right" }))
+            items.push(tray.switch("anison.online", { fieldRef: srcRef_anison, onChange: "fop-src-anison", side: "right" }))
             items.push(tray.button("Search this anime's songs again", { onClick: "fop-refetch", size: "sm" }))
             items.push(tray.switch("Show the OP / ED button on anime pages", { fieldRef: buttonRef, onChange: "fop-button", side: "right" }))
             items.push(tray.switch("Fill in missing skip times from AniSkip", { fieldRef: skipRef, onChange: "fop-skip", side: "right" }))
