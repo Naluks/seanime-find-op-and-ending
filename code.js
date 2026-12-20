@@ -276,15 +276,15 @@ function init() {
             const seg = (from, to) => {
                 if (from < 0) return ""
                 let end = to > from ? to : from + 3500
-                const stop = text.slice(from + 14).search(/\b(Reviews|Recommendations|Statistics|Characters|Staff|Episodes|Related Anime|Streaming|Edit|Information)\b/)
+                const stop = text.slice(from + 14).search(/\b(Reviews|Recommendations|Statistics|Characters|Staff|Episodes|Related Anime|Streaming|Information)\b/)
                 if (stop > -1 && from + 14 + stop < end) end = from + 14 + stop
                 return text.slice(from + 13, end)
             }
             const parse = (segment, kind) => {
-                const re = /(?:\d+\s*:\s*)?"[^"]+"(?:\s*by\s+[^"]*?)?(?=\s+\d+\s*:\s*"|\s+"[^"]+"\s*by\s|$)/g
+                const re = /(?:#?\d+\s*:\s*)?"[^"]+"(?:\s*by\s+[^"]*?)?(?=\s+#?\d+\s*:\s*"|\s+"[^"]+"\s*by\s|$)/g
                 let m
                 while ((m = re.exec(segment)) !== null) {
-                    const line = m[0].replace(/^\d+\s*:\s*/, "").trim()
+                    const line = m[0].replace(/^#?\d+\s*:\s*/, "").trim()
                     if (line.length > 3) out[kind].push(parseTheme(line, out[kind].length, kind))
                     if (re.lastIndex === m.index) re.lastIndex++
                 }
@@ -322,7 +322,7 @@ function init() {
             try {
                 const plain = decode(clean(html).replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ")
                 const at = plain.search(/Opening Theme/i)
-                writeStore("maldebug", { id: malId, at: Date.now(), page: html.length, found: [songCount(a), songCount(b), songCount(c)], near: at < 0 ? "no 'Opening Theme' text on the page" : plain.slice(at, at + 420) })
+                writeStore("maldebug", { id: malId, at: Date.now(), page: html.length, found: [songCount(a), songCount(b), songCount(c)], near: at < 0 ? "no 'Opening Theme' text on the page" : plain.slice(at, at + 420), raw: html.slice(Math.max(0, html.search(/theme-songs/) - 40), Math.max(0, html.search(/theme-songs/) - 40) + 1100) })
             }
             catch (e) {}
             return best
@@ -1780,6 +1780,7 @@ function init() {
                     if (s.data.report) items.push(tray.text("Sites: " + reportText(s.data.report), { style: { fontSize: "0.75rem", opacity: "0.7" } }))
                     const md = readStore("maldebug", null)
                     if (md && md.found) items.push(tray.text("MyAnimeList page " + md.id + ": " + md.page + " characters, readings found " + md.found.join(" / ") + " songs. Text there: " + clean(md.near).slice(0, 420), { style: { fontSize: "0.7rem", opacity: "0.6" } }))
+                    if (md.raw) items.push(tray.text("Page code there: " + clean(md.raw).replace(/\s+/g, " ").slice(0, 1000), { style: { fontSize: "0.65rem", opacity: "0.6", fontFamily: "monospace", wordBreak: "break-all" } }))
                     const tv = shown(c.id || currentId(), s)
                     ;[].concat(tv.op, tv.ed).forEach((t) => {
                         items.push(tray.flex([
