@@ -1,5 +1,7 @@
 # Find OP and END
 
+**🌐 Website: https://naluks.github.io/seanime-find-op-and-ending/**
+
 > Every opening and ending of an anime, with songs, videos and skip times.
 
 Find OP and END adds an **OP / ED** button to every anime page with the songs of the anime, fills in missing opening and ending skip times while you watch, and keeps what it finds in a **Songs database** page of its own.
@@ -10,7 +12,7 @@ Find OP and END adds an **OP / ED** button to every anime page with the songs of
 | **Author** | Naluks |
 | **Language** | Multi-language, written in JavaScript |
 | **Manifest URL** | `https://raw.githubusercontent.com/Naluks/seanime-find-op-and-ending/main/find-op-and-end.json` |
-| **Website** | https://github.com/Naluks/seanime-find-op-and-ending |
+| **Website** | https://naluks.github.io/seanime-find-op-and-ending/ |
 
 ## Features
 
