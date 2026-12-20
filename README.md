@@ -19,6 +19,9 @@ Find OP and END adds an **OP / ED** button to every anime page with the songs of
 ### On the anime page
 - An **OP / ED** button, in the same style as Sequel Alert's, opens a menu of every opening and ending, always labelled OP 1, OP 2, ED 1, ED 2... Each row shows the song, the artist, the episodes it is used in and a link that opens a video of the song (the AnimeThemes video, or the first YouTube / Piped result that looks like the song; full episodes are skipped). When no video is found the link searches YouTube and the menu says why.
 
+- Each song shows which site it came from, and has a small **Hide** button: a hidden song stays hidden for that anime (a "Show the hidden songs" row at the bottom brings them back). When two or more sites gave songs, a "Songs from" row at the bottom switches between the fullest list (automatic) and one single site, remembered per anime. Hidden songs and the site choice also decide what goes into the Songs database and what is shared.
+- The menu is drawn on top of the page, fully opaque, and scrolls when the list is long. It only closes when you click outside it or press the button again.
+
 ### While you watch
 - When Seanime has no opening or ending to skip, the plugin looks the times up on AniSkip, then Open Anime Timestamps, then your own Songs database, and gives them to the player so the skip button appears. Chapters already in the file are kept.
 
@@ -38,7 +41,7 @@ Open **Songs database** in the sidebar and expand **Community sharing**. Everyth
 - A sidebar page listing every anime you have watched or opened: its songs and, per episode, the OP / ED times, where they came from and "contributed by <name>". The per-episode skip times fold away. Searchable, with a remove button per anime. Stored on your computer; sharing is optional, see above.
 
 ### Tray icon
-- The same list, switches to show the OP / ED button and to fill in missing skip times, and the name used for "contributed by" (empty = your AniList name).
+- The same list and the per-site report ("Sites: MyAnimeList 2 songs, Jikan too slow, ..."), switches to show the OP / ED button and to fill in missing skip times, and the name used for "contributed by" (empty = your AniList name).
 
 ## Requirements
 
@@ -88,6 +91,7 @@ Open **Songs database** in the sidebar and expand **Community sharing**. Everyth
 - Torrent chapters cannot be copied between sources: Seanime gives plugins no access to them.
 
 ## Changelog
+- **2.7.0** - Hide button on each song and a "Songs from" choice per anime (fullest list or one site), each song says which site it came from. The per-site report moved from the menu to the tray. Menu fixes: it was closing by itself because the plugin's own background messages counted as clicks outside the menu (this was the real cause); it is now drawn on the page, fully opaque, above everything, and the app redrawing the button row can no longer close it.
 - **2.6.4** - The OP / ED menu is drawn above the episode cards (it was hidden behind them when it opened downwards), stays open until you close it even when the app redraws the button row underneath (before, it could close by itself and need several clicks), and keeps its scroll position while the song list updates.
 - **2.6.3** - A song listed twice in the same list (OP or ED) now shows once, with its episode ranges joined, and the OP / ED numbers are counted again. Songs are compared by title only, ignoring case, punctuation and anything in brackets such as "(TV Size)". Songs saved earlier are searched again so the clean-up applies.
 - **2.6.2** - The OP / ED menu always fits on screen: it opens above or below the button, whichever has more room, and scrolls inside when the list is long (10-15+ songs), so no song is cut off at the top of the window. Second attempt at the red "index out of range" error: every `try / finally` in the plugin's background code (drawing the button, handling page clicks, setup, link look-ups, sharing) was rewritten without `finally`, which is the pattern the script engine is most likely to trip on.

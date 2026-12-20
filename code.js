@@ -55,6 +55,11 @@ function init() {
             src: Object.assign({ mal: true, jikan: true, animethemes: true, anitousen: true, anison: true }, saved.src || {}), // song sites that are searched
         }
         const saveSettings = () => writeStore("settings", settings)
+        // per anime: songs you hid, and which single site's list to use ("" = the fullest list)
+        const viewPrefs = readStore("viewprefs", null) || {}
+        const saveView = () => writeStore("viewprefs", viewPrefs)
+        const SITE_ORDER = ["mal", "jikan", "animethemes", "anitousen", "anison"]
+        const SITE_LABEL = { mal: "MyAnimeList", jikan: "Jikan", animethemes: "AnimeThemes", anitousen: "anitousen", anison: "anison.online" }
         function reportText(report) {
             let text = ""
             for (let i = 0; i < report.length; i++) text += (i ? " · " : "") + report[i].name + " " + report[i].state
@@ -522,7 +527,7 @@ function init() {
         const themeCache = {}
         async function themes(malId, names, anilistId) {
             if (themeCache[malId]) return themeCache[malId]
-            const saved = readStore("themes5-" + malId, null)
+            const saved = readStore("themes6-" + malId, null)
             if (saved && saved.at && Date.now() - saved.at < 7 * 24 * 3600 * 1000) {
                 themeCache[malId] = saved.data
                 return saved.data
@@ -539,41 +544,64 @@ function init() {
             const active = all.filter((x) => settings.src[x.key])
             if (!active.length) throw new Error("every song site is switched off in the tray")
             const got = await collectAll(active.map((x) => x.run()), 7000, active.map((x) => x.name))
-            let data = null
-            got.out.forEach((x) => { if (x && songCount(x) > songCount(data)) data = x })
+            const bySite = {}
+            let win = -1
+            got.out.forEach((x, i) => {
+                if (!x || !songCount(x)) return
+                bySite[active[i].key] = { op: dedupeSongs(x.op, "OP ", active[i].name), ed: dedupeSongs(x.ed, "ED ", active[i].name) }
+                if (win < 0 || songCount(x) > songCount(got.out[win])) win = i
+            })
             const report = got.report.concat(all.filter((x) => !settings.src[x.key]).map((x) => ({ name: x.name, state: "off" })))
-            if (!data) {
+            if (win < 0) {
                 const empty = got.out.filter((x) => x)[0]
                 if (empty) return { op: [], ed: [], report: report }
                 throw new Error(got.notes.filter((x) => x).join(" | ") || "no answer")
             }
-            const result = { op: dedupeSongs(data.op, "OP "), ed: dedupeSongs(data.ed, "ED "), full: true, report: report }
+            const best = bySite[active[win].key]
+            const result = { op: best.op, ed: best.ed, bySite: bySite, full: true, report: report }
             themeCache[malId] = result
-            writeStore("themes5-" + malId, { at: Date.now(), data: result })
+            writeStore("themes6-" + malId, { at: Date.now(), data: result })
             return result
         }
+        // a song's identity: its title without case, punctuation and bracketed parts like "(TV Size)"
+        function songKey(t) {
+            const k = clean(t.title).toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9\u00c0-\uffff]+/g, "")
+            return k || ("#" + clean(t.label))
+        }
         // the same song listed twice (a site repeating it, or one song used for several stretches of episodes) shows once; labels are numbered again
-        function dedupeSongs(list, prefix) {
+        function dedupeSongs(list, prefix, src) {
             const out = []
             const seenAt = {}
             for (let i = 0; i < list.length; i++) {
                 const t = list[i]
-                const key = clean(t.title).toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9\u00c0-\uffff]+/g, "")
-                if (key && seenAt[key] !== undefined) {
+                const key = songKey(t)
+                if (key.charAt(0) !== "#" && seenAt[key] !== undefined) {
                     const first = out[seenAt[key]]
                     if (!first.artist && t.artist) first.artist = t.artist
                     if (!first.link && t.link) first.link = t.link
                     first.ranges = (first.ranges || []).concat(t.ranges || [])
                 }
                 else {
-                    if (key) seenAt[key] = out.length
+                    if (key.charAt(0) !== "#") seenAt[key] = out.length
                     out.push(Object.assign({}, t))
                 }
             }
-            out.forEach((t, i) => { t.label = prefix + (i + 1) })
+            out.forEach((t, i) => { t.label = prefix + (i + 1); if (src) t.src = src })
             return out
         }
         // Plain promise chains around themes() (no try / catch inside async code): kept simple on purpose.
+        function shown(id, s) {
+            const d = s && s.data
+            if (!d) return { op: [], ed: [], hidden: 0, pick: "", sites: [] }
+            const pv = viewPrefs[id] || {}
+            const base = pv.pick && d.bySite && d.bySite[pv.pick] ? d.bySite[pv.pick] : d
+            const hide = {}
+            ;(pv.hide || []).forEach((k) => { hide[k] = 1 })
+            let hidden = 0
+            const keep = (l) => l.filter((t) => { if (hide[songKey(t)]) { hidden++; return false } return true })
+            const sites = d.bySite ? SITE_ORDER.filter((k) => d.bySite[k]) : []
+            return { op: keep(base.op), ed: keep(base.ed), hidden: hidden, pick: base === d ? "" : pv.pick, sites: sites }
+        }
         const songCount = (d) => (d ? d.op.length + d.ed.length : 0)
         const timeoutAfter = (ms) => new Promise((resolve) => ctx.setTimeout(() => resolve(null), ms))
         // asks every source; the answers are in the order of the sources (null when one failed or was too slow), with a note for each problem
@@ -655,7 +683,7 @@ function init() {
                 const data = await themesFull(s.malId, s.names || [s.title], id)
                 s.data = data
                 s.status = "ready"
-                try { dbSaveThemes({ id: Number(id), idMal: s.malId, title: { userPreferred: s.title }, short: shortName(s.names, s.title) }, data) } catch (e) {}
+                try { dbSaveThemes({ id: Number(id), idMal: s.malId, title: { userPreferred: s.title }, short: shortName(s.names, s.title) }, shown(Number(id), s)) } catch (e) {}
                 s.error = ""
             }
             catch (e) {
@@ -676,7 +704,9 @@ function init() {
             if (linkRunning) return
             linkRunning = true
             try {
-                const all = [].concat(s.data.op, s.data.ed)
+                const k0 = Object.keys(states).find((x) => states[x] === s)
+                const v0 = shown(Number(k0) || 0, s)
+                const all = [].concat(v0.op, v0.ed)
                 for (const t of all) {
                     if (t.link || t.tried) continue
                     t.tried = true
@@ -690,7 +720,7 @@ function init() {
             linkRunning = false
             try {
                 const k = Object.keys(states).find((x) => states[x] === s)
-                if (k) dbSaveThemes({ id: Number(k), idMal: s.malId, title: { userPreferred: s.title } }, s.data)
+                if (k) dbSaveThemes({ id: Number(k), idMal: s.malId, title: { userPreferred: s.title } }, shown(Number(k), s))
             }
             catch (e) {}
         }
@@ -1074,10 +1104,10 @@ function init() {
 
         const ICON_NOTE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>'
         const CSS = "<style>"
-            + "[data-fop-bar]{position:relative;display:inline-flex}[data-fop-bar] .fop-menu{display:none}[data-fop-bar][data-open] .fop-menu{display:block}"
+            + "[data-fop-bar]{position:relative;display:inline-flex}[data-fop-bar] .fop-menu{display:none!important}"
             + ".fop-btn{display:inline-flex;align-items:center;gap:.45rem;height:2.5rem;padding:0 .9rem;border-radius:.5rem;cursor:pointer;user-select:none;font-weight:600;font-size:.9rem;color:#fff;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.12)}"
             + ".fop-btn:hover{background:rgba(255,255,255,.2)}.fop-btn.fop-dim{color:rgba(255,255,255,.5)}"
-            + ".fop-menu{position:absolute;bottom:2.9rem;left:0;z-index:60;width:23rem;max-width:90vw;max-height:70vh;overflow:auto;padding:.4rem;border-radius:.75rem;background:#0c0c10;border:1px solid rgba(255,255,255,.14);box-shadow:0 12px 40px rgba(0,0,0,.6)}"
+            + "[data-fop-host]{position:fixed;z-index:2147483000;width:23rem;max-width:92vw;overflow-y:auto;overflow-x:hidden;padding:.4rem;border-radius:.75rem;opacity:1;background:#0c0c10;border:1px solid rgba(255,255,255,.18);box-shadow:0 12px 40px rgba(0,0,0,.7);color:#fff;font:14px/1.4 Inter,system-ui,sans-serif}"
             + ".fop-row{display:flex;gap:.6rem;align-items:center;justify-content:space-between;padding:.55rem .6rem;border-radius:.5rem;cursor:pointer}"
             + ".fop-row:hover{background:rgba(255,255,255,.08)}.fop-row.fop-now{background:rgba(34,197,94,.14)}"
             + ".fop-t{font-weight:600;font-size:.9rem;color:#fff;line-height:1.25}"
@@ -1085,7 +1115,7 @@ function init() {
             + ".fop-tag{flex:none;font-size:.7rem;font-weight:700;padding:.15rem .5rem;border-radius:9999px;background:rgba(239,68,68,.3);color:#fca5a5}"
             + ".fop-tag.fop-e{background:rgba(97,82,223,.35);color:#c4b9ff}"
             + ".fop-yt{flex:none;font-size:.72rem;color:rgba(255,255,255,.55);text-decoration:underline}"
-            + ".fop-sep{height:1px;background:rgba(255,255,255,.1);margin:.3rem 0}"
+            + ".fop-hide{font-size:.68rem;color:rgba(255,255,255,.45);cursor:pointer;padding:0 .2rem}.fop-hide:hover{color:#fca5a5;text-decoration:underline}.fop-sep{height:1px;background:rgba(255,255,255,.1);margin:.3rem 0}"
             + ".fop-act{padding:.5rem .6rem;border-radius:.5rem;cursor:pointer;font-size:.8rem;color:rgba(255,255,255,.75)}.fop-act:hover{background:rgba(255,255,255,.08);color:#fff}"
             + ".fop-warn{padding:.6rem;font-size:.78rem;color:#fbbf24}.fop-err{padding:.6rem;font-size:.78rem;color:#f87171}"
             + "</style>"
@@ -1103,15 +1133,18 @@ function init() {
             else if (s.data) {
                 const rows = []
                 const one = (t) => {
-                    const sub = [t.artist, (t.ranges && t.ranges.length) ? "eps " + t.ranges.map((r) => r[0] === r[1] ? r[0] : r[0] + "-" + r[1]).join(", ") : ""].filter((x) => x).join(" | ")
+                    const sub = [t.artist, (t.ranges && t.ranges.length) ? "eps " + t.ranges.map((r) => r[0] === r[1] ? r[0] : r[0] + "-" + r[1]).join(", ") : "", t.src ? "from " + t.src : ""].filter((x) => x).join(" | ")
                     return "<div class=\"fop-row" + (inRanges(t, ep) ? " fop-now" : "") + "\" data-fop-act=\"yt\" data-fop-arg=\"" + esc(t.link || yt(t, shortName(s.names, s.title))) + "\" title=\"" + (t.link ? "Open the video" : "Search it on YouTube") + "\"><div><div class=\"fop-t\">" + esc(t.title || "Unknown title") + "</div>"
-                        + (sub ? "<div class=\"fop-s\">" + esc(sub) + "</div>" : "") + "</div><div style=\"display:flex;flex-direction:column;align-items:flex-end;gap:.25rem\"><span class=\"fop-tag" + (t.label.indexOf("ED") === 0 ? " fop-e" : "") + "\">" + esc(t.label) + "</span><span class=\"fop-yt\">" + (t.link ? "Video" : "Search") + "</span></div></div>"
+                        + (sub ? "<div class=\"fop-s\">" + esc(sub) + "</div>" : "") + "</div><div style=\"display:flex;flex-direction:column;align-items:flex-end;gap:.25rem\"><span class=\"fop-tag" + (t.label.indexOf("ED") === 0 ? " fop-e" : "") + "\">" + esc(t.label) + "</span><span class=\"fop-yt\">" + (t.link ? "Video" : "Search") + "</span><span class=\"fop-hide\" data-fop-act=\"hide\" data-fop-arg=\"" + id + "|" + esc(songKey(t)) + "\" title=\"Hide this song for this anime\">Hide</span></div></div>"
                 }
-                s.data.op.forEach((t) => rows.push(one(t)))
-                s.data.ed.forEach((t) => rows.push(one(t)))
+                const v = shown(id, s)
+                v.op.forEach((t) => rows.push(one(t)))
+                v.ed.forEach((t) => rows.push(one(t)))
                 if (s.linkProblem && rows.length && !rows.some((r) => r.indexOf("Open the video") > -1)) rows.push("<div class=\"fop-s\" style=\"padding:.4rem .6rem\">Could not look the videos up (" + esc(s.linkProblem.slice(0, 160)) + "), so the rows open a YouTube search.</div>")
-                body = rows.length ? rows.join("") : "<div class=\"fop-s\" style=\"padding:.6rem\">No openings or endings are listed for this anime.</div>"
-                if (rows.length && s.data && s.data.report) body += "<div class=\"fop-s\" style=\"padding:.4rem .6rem\">Sites: " + esc(reportText(s.data.report).slice(0, 400)) + "</div>"
+                body = rows.length ? rows.join("") : "<div class=\"fop-s\" style=\"padding:.6rem\">" + (v.hidden ? "Every song of this anime is hidden." : "No openings or endings are listed for this anime.") + "</div>"
+                if (v.sites.length > 1 || v.hidden) body += "<div class=\"fop-sep\"></div>"
+                if (v.sites.length > 1) body += "<div class=\"fop-act\" data-fop-act=\"pick\" data-fop-arg=\"" + id + "\" title=\"Click to switch to the next site\">Songs from: " + (v.pick ? esc(SITE_LABEL[v.pick]) + " only" : "the fullest list (automatic)") + "  (click to change)</div>"
+                if (v.hidden) body += "<div class=\"fop-act\" data-fop-act=\"unhide\" data-fop-arg=\"" + id + "\">Show the " + v.hidden + " hidden song" + (v.hidden === 1 ? "" : "s") + "</div>"
                 if (s.skip && (s.skip.op.length || s.skip.ed.length)) {
                     const bits = []
                     s.skip.op.forEach((x) => bits.push("OP " + mmss(x.startTime) + "-" + mmss(x.endTime)))
@@ -1174,7 +1207,7 @@ function init() {
 
         // ------------------------------------------------------------ the page script (clicks are handled in the page, instantly)
         function fopClient() {
-            var VERSION = "5"
+            var VERSION = "6"
             if (window.__fopClient === VERSION) return
             if (typeof window.__fopDispose === "function") { try { window.__fopDispose() } catch (e) {} }
             window.__fopClient = VERSION
@@ -1188,59 +1221,64 @@ function init() {
                 b.setAttribute("data-seq", String(Date.now()) + "-" + counter)
                 b.click()
             }
-            // the menu stays open until you close it, even when the app redraws the button row under it
+            // The menu is drawn on the page itself (not inside the app's button row), so the app redrawing that row can never
+            // close it, nothing is drawn over it, and it is fully opaque. It stays open until you click outside it.
             var wantOpen = false
-            var savedScroll = 0
-            var lastMenu = null
-            var raised = []
-            function unraise() {
-                raised.forEach(function (r) { r.el.style.zIndex = r.z; r.el.style.position = r.pos })
-                raised = []
-            }
-            function placeMenus() {
-                var bars = document.querySelectorAll("[data-fop-bar]")
-                if (wantOpen) Array.prototype.forEach.call(bars, function (bar) { if (!bar.hasAttribute("data-open")) bar.setAttribute("data-open", "") })
-                var open = document.querySelectorAll("[data-fop-bar][data-open]")
-                if (!open.length) { unraise(); lastMenu = null; return }
-                Array.prototype.forEach.call(open, function (bar) {
-                    var m = bar.querySelector(".fop-menu")
-                    if (!m) return
-                    var r = bar.getBoundingClientRect()
-                    var above = r.top - 16
-                    var below = window.innerHeight - r.bottom - 16
-                    var need = m.scrollHeight + 8
-                    var up = need <= above || above >= below
-                    var room = Math.max(120, Math.floor(up ? above : below) - 8)
-                    m.style.maxHeight = room + "px"
-                    m.style.overflowY = "auto"
-                    if (up) { m.style.top = "auto"; m.style.bottom = "2.9rem" }
-                    else { m.style.bottom = "auto"; m.style.top = "2.9rem" }
-                    if (m !== lastMenu) { lastMenu = m; m.scrollTop = savedScroll }
-                    // lift the button's surroundings above the page below it so the menu is never drawn under episode cards
-                    if (!raised.length) {
-                        var el = bar.parentElement
-                        for (var i = 0; i < 4 && el && el !== document.body; i++) {
-                            raised.push({ el: el, z: el.style.zIndex, pos: el.style.position })
-                            el.style.zIndex = "60"
-                            if (getComputedStyle(el).position === "static") el.style.position = "relative"
-                            el = el.parentElement
-                        }
-                    }
-                })
-            }
-            document.addEventListener("scroll", function (e) {
-                var t = e.target
-                if (t && t.classList && t.classList.contains("fop-menu")) savedScroll = t.scrollTop
-            }, true)
+            var openHref = ""
+            var host = null
+            var lastHtml = ""
+            var lastRect = null
             function closeMenus() {
                 wantOpen = false
-                Array.prototype.forEach.call(document.querySelectorAll("[data-fop-bar][data-open]"), function (e) { e.removeAttribute("data-open") })
-                unraise()
+                if (host) host.style.display = "none"
+            }
+            function placeMenus() {
+                if (!wantOpen) { if (host && host.style.display !== "none") host.style.display = "none"; return }
+                if (location.href !== openHref) { closeMenus(); return }
+                var bar = document.querySelector("[data-fop-bar]")
+                if (!host || !host.isConnected) {
+                    host = document.createElement("div")
+                    host.setAttribute("data-fop-host", "")
+                    document.body.appendChild(host)
+                    lastHtml = ""
+                }
+                if (bar) {
+                    var css = bar.querySelector("style")
+                    if (css && !document.querySelector("style[data-fop-css]")) {
+                        var st = document.createElement("style")
+                        st.setAttribute("data-fop-css", "")
+                        st.textContent = css.textContent
+                        document.head.appendChild(st)
+                    }
+                    var m = bar.querySelector(".fop-menu")
+                    if (m && m.innerHTML !== lastHtml) {
+                        var keep = host.scrollTop
+                        lastHtml = m.innerHTML
+                        host.innerHTML = lastHtml
+                        host.scrollTop = keep
+                    }
+                    var r = bar.getBoundingClientRect()
+                    lastRect = { left: r.left, top: r.top, bottom: r.bottom }
+                }
+                if (!lastRect) return
+                host.style.display = "block"
+                var width = host.offsetWidth || 368
+                var above = lastRect.top - 16
+                var below = window.innerHeight - lastRect.bottom - 16
+                var need = host.scrollHeight + 8
+                var up = need <= above || above >= below
+                var room = Math.max(120, Math.floor(up ? above : below))
+                host.style.maxHeight = room + "px"
+                host.style.left = Math.max(8, Math.min(lastRect.left, window.innerWidth - width - 8)) + "px"
+                if (up) { host.style.top = "auto"; host.style.bottom = Math.round(window.innerHeight - lastRect.top + 8) + "px" }
+                else { host.style.bottom = "auto"; host.style.top = Math.round(lastRect.bottom + 8) + "px" }
             }
             function onClick(e) {
+                // the plugin's own messages are clicks on the hidden bridge: they must never count as "a click outside the menu"
+                if (e.target && e.target.closest && e.target.closest("[data-fop-bridge]")) return
                 var t = e.target && e.target.closest ? e.target.closest("[data-fop-act]") : null
                 if (!t) {
-                    if (!(e.target && e.target.closest && e.target.closest("[data-fop-bar]"))) closeMenus()
+                    if (!(e.target && e.target.closest && e.target.closest("[data-fop-bar],[data-fop-host]"))) closeMenus()
                     return
                 }
                 e.preventDefault()
@@ -1248,8 +1286,8 @@ function init() {
                 var act = t.getAttribute("data-fop-act")
                 var arg = t.getAttribute("data-fop-arg") || ""
                 if (act === "menu") {
-                    var bar = t.closest("[data-fop-bar]")
-                    if (bar) { if (bar.hasAttribute("data-open")) closeMenus(); else { wantOpen = true; bar.setAttribute("data-open", ""); placeMenus() } }
+                    if (wantOpen) closeMenus()
+                    else { wantOpen = true; openHref = location.href; placeMenus() }
                     return
                 }
                 if (act === "yt") { window.open(arg, "_blank", "noopener"); return }
@@ -1454,7 +1492,7 @@ function init() {
 
             var pollTimer = setInterval(function () { poll(); pollOpen() }, 300)
             var openTimer = setInterval(placeMenus, 120)
-            window.__fopDispose = function () { clearInterval(fmTabTimer); clearInterval(fmDrawTimer); clearInterval(fmReadTimer); document.removeEventListener("keydown", fmKey, true); PTR.forEach(function (n) { document.removeEventListener(n, fmPointer, true) }); fmStyle.remove(); setArmed(""); Array.prototype.forEach.call(document.querySelectorAll("[data-fop-tab],[data-fop-panel]"), function (x) { x.remove() }); clearInterval(pollTimer); clearInterval(openTimer); unraise(); document.removeEventListener("click", onClick, true); window.__fopClient = null }
+            window.__fopDispose = function () { clearInterval(fmTabTimer); clearInterval(fmDrawTimer); clearInterval(fmReadTimer); document.removeEventListener("keydown", fmKey, true); PTR.forEach(function (n) { document.removeEventListener(n, fmPointer, true) }); fmStyle.remove(); setArmed(""); Array.prototype.forEach.call(document.querySelectorAll("[data-fop-tab],[data-fop-panel]"), function (x) { x.remove() }); clearInterval(pollTimer); clearInterval(openTimer); if (host) host.remove(); Array.prototype.forEach.call(document.querySelectorAll("style[data-fop-css]"), function (x) { x.remove() }); document.removeEventListener("click", onClick, true); window.__fopClient = null }
         }
 
         let setupRunning = false
@@ -1511,10 +1549,32 @@ function init() {
                 } catch (e) {}
                 return
             }
+            if (act === "hide" || act === "unhide" || act === "pick") {
+                const cut = arg.indexOf("|")
+                const id = Number(cut < 0 ? arg : arg.slice(0, cut))
+                const s = states[id]
+                if (!id || !s || !s.data) return
+                const pv = viewPrefs[id] = viewPrefs[id] || { hide: [], pick: "" }
+                pv.hide = pv.hide || []
+                if (act === "hide") { const key = arg.slice(cut + 1); if (key && pv.hide.indexOf(key) < 0) pv.hide.push(key) }
+                else if (act === "unhide") pv.hide = []
+                else {
+                    const opts = [""].concat(shown(id, s).sites)
+                    const at = opts.indexOf(pv.pick || "")
+                    pv.pick = opts[(at + 1) % opts.length]
+                }
+                saveView()
+                try { dbSaveThemes({ id: id, idMal: s.malId, title: { userPreferred: s.title }, short: shortName(s.names, s.title) }, shown(id, s)) } catch (e) {}
+                resolveLinks(s)
+                bump()
+                scheduleBar(0, true)
+                pushPage()
+                return
+            }
             if (act === "retry") {
                 const id = Number(arg) || currentId()
                 const s = states[id]
-                if (s) { s.status = "loading"; s.error = ""; s.started = 0; themeCache[s.malId] = undefined; writeStore("themes5-" + s.malId, null); fetchAll(id); scheduleBar(0, true) }
+                if (s) { s.status = "loading"; s.error = ""; s.started = 0; themeCache[s.malId] = undefined; writeStore("themes6-" + s.malId, null); fetchAll(id); scheduleBar(0, true) }
             }
         }
 
@@ -1567,7 +1627,7 @@ function init() {
         ctx.registerEventHandler("fop-refetch", () => {
             const id = currentId()
             const s = states[id]
-            if (s) { s.status = "loading"; s.error = ""; s.started = 0; themeCache[s.malId] = undefined; writeStore("themes5-" + s.malId, null); fetchAll(id); scheduleBar(0, true) }
+            if (s) { s.status = "loading"; s.error = ""; s.started = 0; themeCache[s.malId] = undefined; writeStore("themes6-" + s.malId, null); fetchAll(id); scheduleBar(0, true) }
         })
         const nameRef = ctx.fieldRef(settings.name)
         ctx.registerEventHandler("fop-name", (event) => {
@@ -1586,7 +1646,8 @@ function init() {
                 else if (s.status === "loading") items.push(tray.text("Loading...", { style: { opacity: "0.6" } }))
                 else if (s.data) {
                     if (s.data.report) items.push(tray.text("Sites: " + reportText(s.data.report), { style: { fontSize: "0.75rem", opacity: "0.7" } }))
-                    ;[].concat(s.data.op, s.data.ed).forEach((t) => {
+                    const tv = shown(c.id || currentId(), s)
+                    ;[].concat(tv.op, tv.ed).forEach((t) => {
                         items.push(tray.flex([
                             tray.badge(t.label, { intent: inRanges(t, s.episode) ? "success" : "gray", size: "sm" }),
                             tray.text(t.title + (t.artist ? "  -  " + t.artist : ""), {}),
