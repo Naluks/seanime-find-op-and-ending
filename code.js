@@ -522,7 +522,7 @@ function init() {
         const themeCache = {}
         async function themes(malId, names, anilistId) {
             if (themeCache[malId]) return themeCache[malId]
-            const saved = readStore("themes4-" + malId, null)
+            const saved = readStore("themes5-" + malId, null)
             if (saved && saved.at && Date.now() - saved.at < 7 * 24 * 3600 * 1000) {
                 themeCache[malId] = saved.data
                 return saved.data
@@ -547,10 +547,31 @@ function init() {
                 if (empty) return { op: [], ed: [], report: report }
                 throw new Error(got.notes.filter((x) => x).join(" | ") || "no answer")
             }
-            const result = { op: data.op, ed: data.ed, full: true, report: report }
+            const result = { op: dedupeSongs(data.op, "OP "), ed: dedupeSongs(data.ed, "ED "), full: true, report: report }
             themeCache[malId] = result
-            writeStore("themes4-" + malId, { at: Date.now(), data: result })
+            writeStore("themes5-" + malId, { at: Date.now(), data: result })
             return result
+        }
+        // the same song listed twice (a site repeating it, or one song used for several stretches of episodes) shows once; labels are numbered again
+        function dedupeSongs(list, prefix) {
+            const out = []
+            const seenAt = {}
+            for (let i = 0; i < list.length; i++) {
+                const t = list[i]
+                const key = clean(t.title).toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9\u00c0-\uffff]+/g, "")
+                if (key && seenAt[key] !== undefined) {
+                    const first = out[seenAt[key]]
+                    if (!first.artist && t.artist) first.artist = t.artist
+                    if (!first.link && t.link) first.link = t.link
+                    first.ranges = (first.ranges || []).concat(t.ranges || [])
+                }
+                else {
+                    if (key) seenAt[key] = out.length
+                    out.push(Object.assign({}, t))
+                }
+            }
+            out.forEach((t, i) => { t.label = prefix + (i + 1) })
+            return out
         }
         // Plain promise chains around themes() (no try / catch inside async code): kept simple on purpose.
         const songCount = (d) => (d ? d.op.length + d.ed.length : 0)
@@ -1463,7 +1484,7 @@ function init() {
             if (act === "retry") {
                 const id = Number(arg) || currentId()
                 const s = states[id]
-                if (s) { s.status = "loading"; s.error = ""; s.started = 0; themeCache[s.malId] = undefined; writeStore("themes4-" + s.malId, null); fetchAll(id); scheduleBar(0, true) }
+                if (s) { s.status = "loading"; s.error = ""; s.started = 0; themeCache[s.malId] = undefined; writeStore("themes5-" + s.malId, null); fetchAll(id); scheduleBar(0, true) }
             }
         }
 
@@ -1516,7 +1537,7 @@ function init() {
         ctx.registerEventHandler("fop-refetch", () => {
             const id = currentId()
             const s = states[id]
-            if (s) { s.status = "loading"; s.error = ""; s.started = 0; themeCache[s.malId] = undefined; writeStore("themes4-" + s.malId, null); fetchAll(id); scheduleBar(0, true) }
+            if (s) { s.status = "loading"; s.error = ""; s.started = 0; themeCache[s.malId] = undefined; writeStore("themes5-" + s.malId, null); fetchAll(id); scheduleBar(0, true) }
         })
         const nameRef = ctx.fieldRef(settings.name)
         ctx.registerEventHandler("fop-name", (event) => {
