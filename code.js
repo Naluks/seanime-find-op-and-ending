@@ -605,7 +605,7 @@ function init() {
         const themeCache = {}
         async function themes(malId, names, anilistId) {
             if (themeCache[malId]) return themeCache[malId]
-            const saved = readStore("themes6-" + malId, null)
+            const saved = readStore("themes7-" + malId, null)
             if (saved && saved.at && Date.now() - saved.at < 7 * 24 * 3600 * 1000) {
                 themeCache[malId] = saved.data
                 return saved.data
@@ -653,7 +653,7 @@ function init() {
             const best = bySite[winKey]
             const result = { op: best.op, ed: best.ed, bySite: bySite, full: true, report: report }
             themeCache[malId] = result
-            writeStore("themes6-" + malId, { at: Date.now(), data: result })
+            writeStore("themes7-" + malId, { at: Date.now(), data: result })
             return result
         }
         // a song's identity: its title without case, punctuation and bracketed parts like "(TV Size)"
@@ -1686,7 +1686,7 @@ function init() {
             if (act === "retry") {
                 const id = Number(arg) || currentId()
                 const s = states[id]
-                if (s) { s.status = "loading"; s.error = ""; s.started = 0; themeCache[s.malId] = undefined; writeStore("themes6-" + s.malId, null); fetchAll(id); scheduleBar(0, true) }
+                if (s) { s.status = "loading"; s.error = ""; s.started = 0; themeCache[s.malId] = undefined; writeStore("themes7-" + s.malId, null); fetchAll(id); scheduleBar(0, true) }
             }
         }
 
@@ -1759,7 +1759,7 @@ function init() {
         ctx.registerEventHandler("fop-refetch", () => {
             const id = currentId()
             const s = states[id]
-            if (s) { s.status = "loading"; s.error = ""; s.started = 0; themeCache[s.malId] = undefined; writeStore("themes6-" + s.malId, null); fetchAll(id); scheduleBar(0, true) }
+            if (s) { s.status = "loading"; s.error = ""; s.started = 0; themeCache[s.malId] = undefined; writeStore("themes7-" + s.malId, null); fetchAll(id); scheduleBar(0, true) }
         })
         const nameRef = ctx.fieldRef(settings.name)
         ctx.registerEventHandler("fop-name", (event) => {

@@ -97,6 +97,7 @@ Open **Songs database** in the sidebar and expand **Community sharing**. Everyth
 - Torrent chapters cannot be copied between sources: Seanime gives plugins no access to them.
 
 ## Changelog
+- **2.9.2** - Songs found by an older version are searched again, so AnisongDB and the other fixes apply to anime you had already opened (the saved lists were kept for 7 days).
 - **2.9.1** - MyAnimeList reading: a stray "Edit" label can no longer cut the song list short, `#1:` style numbering is understood, and the tray shows a piece of the MyAnimeList page code so a wrong list can be looked into.
 - **2.9.0** - New song source AnisongDB (anisongdb.com), asked first, with its own switch in the tray. It finds the anime by name but picks the right one by its AniList / MAL id, and its songs come numbered (Opening 1, Ending 2...); inserts and dubbed repeats are left out. Song sites now get 9 seconds to answer.
 - **2.8.0** - Remove link on every song of the Songs database page; two clean-up switches in the tray (tidy the database on start, leave out songs only one site lists) and a "tidy now" button; several people's song lists are compared and the majority wins, and the website has a Report wrong button (run `supabase-setup.sql` once); hiding a song numbers the rest again from 1; a third way of reading the MyAnimeList page and a note in the tray of what each way found.
