@@ -1,7 +1,7 @@
 {
     "id": "find-op-and-end",
     "name": "Find OP and END",
-    "version": "2.9.2",
+    "version": "2.11.0",
     "manifestURI": "https://raw.githubusercontent.com/Naluks/seanime-find-op-and-ending/main/find-op-and-end.json",
     "language": "javascript",
     "type": "plugin",
@@ -26,16 +26,12 @@
                 "networkAccess": {
                     "allowedDomains": [
                         "api.aniskip.com",
-                        "api.jikan.moe",
-                        "api.animethemes.moe",
                         "myanimelist.net",
-                        "anitousen.com",
                         "raw.githubusercontent.com",
                         "www.youtube.com",
                         "pipedapi.kavin.rocks",
                         "api.piped.private.coffee",
                         "ycqkuszusmaivnjydocw.supabase.co",
-                        "anison.online",
                         "anisongdb.com"
                     ]
                 },

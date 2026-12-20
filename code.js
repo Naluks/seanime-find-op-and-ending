@@ -13,8 +13,6 @@ function init() {
         const SIDE_ICON = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 18V5l12-2v13\"/><circle cx=\"6\" cy=\"18\" r=\"3\"/><circle cx=\"18\" cy=\"16\" r=\"3\"/></svg>"
         const ICON = "https://raw.githubusercontent.com/Naluks/seanime-find-op-and-ending/main/icon.png"
         const ANISKIP = "https://api.aniskip.com/v2/skip-times/"
-        const JIKAN = "https://api.jikan.moe/v4/anime/"
-        const ANIMETHEMES = "https://api.animethemes.moe/anime"
         const ROW = "[data-anime-meta-section-buttons-row]"
         const BAR = "[data-fop-bar]"
         const BRIDGE = "[data-fop-bridge]"
@@ -51,17 +49,19 @@ function init() {
             persist: saved.persist !== false, // keep hand-made marks for the next episodes of the anime
             keyOp: clean(saved.keyOp) || "o",  // hotkey that marks the opening
             keyEd: clean(saved.keyEd) || "u",  // hotkey that marks the ending
+            split: saved.split === true, // two buttons, OP and ED, instead of one
+            showOp: saved.showOp !== false,
+            showEd: saved.showEd !== false,
             cleanStart: saved.cleanStart !== false, // tidy the Songs database (duplicates, empty titles) when the plugin starts
-            dropLone: saved.dropLone === true, // leave out songs only one site lists (when 3 or more sites answered)
             keepAnime: saved.keepAnime !== false, // put the anime name in the YouTube search for a song
-            src: Object.assign({ anisongdb: true, mal: true, jikan: true, animethemes: true, anitousen: true, anison: true }, saved.src || {}), // song sites that are searched
+            src: Object.assign({ anisongdb: true, mal: true }, saved.src || {}), // song sites that are searched
         }
         const saveSettings = () => writeStore("settings", settings)
         // per anime: songs you hid, and which single site's list to use ("" = the fullest list)
         const viewPrefs = readStore("viewprefs", null) || {}
         const saveView = () => writeStore("viewprefs", viewPrefs)
-        const SITE_ORDER = ["anisongdb", "mal", "jikan", "animethemes", "anitousen", "anison"]
-        const SITE_LABEL = { anisongdb: "AnisongDB", mal: "MyAnimeList", jikan: "Jikan", animethemes: "AnimeThemes", anitousen: "anitousen", anison: "anison.online" }
+        const SITE_ORDER = ["anisongdb", "mal"]
+        const SITE_LABEL = { anisongdb: "AnisongDB", mal: "MyAnimeList" }
         function reportText(report) {
             let text = ""
             for (let i = 0; i < report.length; i++) text += (i ? " · " : "") + report[i].name + " " + report[i].state
@@ -172,74 +172,8 @@ function init() {
             if (!m) return { label: label, title: s, artist: "", ranges: [] }
             return { label: label, title: clean(m[2]).trim(), artist: clean(m[3]).trim(), ranges: parseRange(m[4]) }
         }
-        async function fromJikan(malId) {
-            const r = await getJson(JIKAN + malId + "/themes", "Jikan")
-            const d = (r.json && r.json.data) || {}
-            return {
-                op: (d.openings || []).map((x, i) => parseTheme(x, i, "op")),
-                ed: (d.endings || []).map((x, i) => parseTheme(x, i, "ed")),
-            }
-        }
-        const AT_INCLUDE = "&include=animethemes.song.artists,animethemes.animethemeentries.videos"
-        const hasSongs = (o) => !!o && (o.op.length > 0 || o.ed.length > 0)
-        function convertAnimeThemes(anime) {
-            const out = { op: [], ed: [] }
-            ;(anime.animethemes || []).forEach((t) => {
-                const kind = clean(t.type).toLowerCase() === "ed" ? "ed" : clean(t.type).toLowerCase() === "op" ? "op" : ""
-                if (!kind) return
-                const ranges = []
-                let video = ""
-                ;(t.animethemeentries || []).forEach((e) => {
-                    parseRange(e.episodes).forEach((x) => ranges.push(x))
-                    ;(e.videos || []).forEach((v) => { if (!video && v && v.link) video = clean(v.link) })
-                })
-                out[kind].push({
-                    link: video,
-                    seq: Number(t.sequence) || 0,
-                    title: clean(t.song && t.song.title).trim(),
-                    artist: ((t.song && t.song.artists) || []).map((a) => clean(a.name)).filter((x) => x).join(", "),
-                    ranges: ranges,
-                })
-            })
-            ;["op", "ed"].forEach((kind) => {
-                out[kind].sort((a, b) => (a.seq || 999) - (b.seq || 999))
-                out[kind].forEach((t, i) => { t.label = (kind === "op" ? "OP " : "ED ") + (i + 1) })
-            })
-            return out
-        }
-        async function atQuery(q) {
-            const r = await getJson(ANIMETHEMES + "?" + q + AT_INCLUDE, "AnimeThemes")
-            return (r.json && r.json.anime) || []
-        }
-        // by MyAnimeList id, then by AniList id, then by searching the titles
-        async function fromAnimeThemes(malId, anilistId, names) {
-            const byId = async (site, id) => {
-                const list = await atQuery("filter%5Bhas%5D=resources&filter%5Bsite%5D=" + site + "&filter%5Bexternal_id%5D=" + id)
-                return list[0] ? convertAnimeThemes(list[0]) : { op: [], ed: [] }
-            }
-            let out = await byId("MyAnimeList", malId)
-            if (!hasSongs(out) && anilistId) out = await byId("AniList", anilistId)
-            if (!hasSongs(out)) {
-                for (const name of (names || []).slice(0, 3)) {
-                    const wanted = words(name)
-                    if (!wanted.length) continue
-                    const list = await atQuery("q=" + encodeURIComponent(name))
-                    let best = null
-                    list.forEach((a) => {
-                        const tw = words(clean(a.name) + " " + clean(a.slug).replace(/_/g, " "))
-                        const hit = tw.join("").indexOf(wanted.join("")) > -1 ? 1 : wanted.filter((w) => tw.indexOf(w) > -1).length / wanted.length
-                        if (!best || hit > best.hit) best = { a: a, hit: hit }
-                    })
-                    if (best && best.hit >= 0.8) {
-                        out = convertAnimeThemes(best.a)
-                        if (hasSongs(out)) break
-                    }
-                }
-            }
-            return out
-        }
-        // The MyAnimeList page itself (the third way, when Jikan and AnimeThemes can't be reached)
-        const decode = (t) => clean(t).replace(/&quot;/g, "\"").replace(/&#0?39;|&apos;/g, "'").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+        // The MyAnimeList page itself
+        const decode = (t) => clean(t).replace(/&amp;(?=nbsp)/g, "&").replace(/&nbsp;?|\u00a0/gi, " ").replace(/&quot;/g, "\"").replace(/&#0?39;|&apos;/g, "'").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
             .replace(/&#(\d+);/g, (m, n) => String.fromCharCode(Number(n))).replace(/&#x([0-9a-f]+);/ig, (m, n) => String.fromCharCode(parseInt(n, 16)))
         function parseMalPage(html) {
             const out = { op: [], ed: [] }
@@ -257,7 +191,7 @@ function init() {
                 rows.forEach((row) => {
                     const cell = row.split(/<td/i)[1] // the first cell holds the song, the others hold buttons
                     if (!cell) return
-                    const text = decode(cell.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<[^>]*>/g, " ").replace(/^[^>]*>/, "")).replace(/\s+/g, " ").trim()
+                    const text = decode(cell.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<[^>]*>/g, " ").replace(/^[^>]*>/, "")).replace(/&nbsp;|\u00a0/gi, " ").replace(/\s+/g, " ").trim()
                     const m = text.match(/(?:#?\d+\s*:\s*)?".+"/)
                     if (!m) return
                     const line = text.slice(text.indexOf(m[0]))
@@ -269,7 +203,7 @@ function init() {
         // Same list read from the page's plain text, for when the markup is not what parseMalPage expects
         function parseMalText(html) {
             const out = { op: [], ed: [] }
-            const text = decode(clean(html).replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ")
+            const text = decode(clean(html).replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]*>/g, " ")).replace(/&nbsp;|\u00a0/gi, " ").replace(/\s+/g, " ")
             const oi = text.search(/Opening Theme/i)
             const ei = text.search(/Ending Theme/i)
             if (oi < 0 && ei < 0) return out
@@ -281,6 +215,7 @@ function init() {
                 return text.slice(from + 13, end)
             }
             const parse = (segment, kind) => {
+                segment = segment.replace(/\s+Edit\s*$/i, "")
                 const re = /(?:#?\d+\s*:\s*)?"[^"]+"(?:\s*by\s+[^"]*?)?(?=\s+#?\d+\s*:\s*"|\s+"[^"]+"\s*by\s|$)/g
                 let m
                 while ((m = re.exec(segment)) !== null) {
@@ -327,101 +262,7 @@ function init() {
             catch (e) {}
             return best
         }
-        // the first source that answers with songs wins; if none does, the problems of all of them are reported
-        function firstUseful(tasks) {
-            return new Promise((resolve, reject) => {
-                let left = tasks.length
-                let done = false
-                let empty = null
-                const problems = []
-                tasks.forEach((task) => {
-                    task.then((v) => {
-                        if (done) return
-                        if (v && (v.op.length || v.ed.length)) { done = true; resolve(v); return }
-                        empty = empty || v
-                    }, (e) => { problems.push(clean(e && e.message)) }).then(() => {
-                        left--
-                        if (!done && left === 0) {
-                            done = true
-                            if (empty) resolve(empty)
-                            else reject(new Error(problems.filter((x) => x).join(" | ") || "no answer"))
-                        }
-                    })
-                })
-            })
-        }
-        // anitousen.com: a page per anime with "Opening 1 / Ending 1", "Artist:" and "Song:" lines. It is found by searching its title.
-        const ANITOUSEN = "https://anitousen.com"
         const words = (t) => clean(t).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter((w) => w)
-        function parseAnitousen(html) {
-            const text = decode(clean(html).replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, "").replace(/<\/(p|div|li|h\d|tr)>|<br\s*\/?>/gi, "\n").replace(/<[^>]*>/g, " "))
-            const out = { op: [], ed: [] }
-            let kind = ""
-            let artist = ""
-            let song = ""
-            const flush = () => {
-                if (kind && song) out[kind].push({ label: (kind === "op" ? "OP " : "ED ") + (out[kind].length + 1), title: song, artist: artist, ranges: [] })
-                song = ""
-                artist = ""
-            }
-            text.split("\n").forEach((raw) => {
-                const line = raw.replace(/\s+/g, " ").trim()
-                if (!line) return
-                const head = line.match(/(Opening|Ending)\s*(\d+)\s*$/i)
-                if (head) { flush(); kind = head[1].toLowerCase() === "opening" ? "op" : "ed"; return }
-                if (!kind) return
-                const a = line.match(/^Artist\s*:\s*(.*?)(?:\s+Song\s*:\s*(.*))?$/i)
-                if (a) { artist = clean(a[1]).trim(); if (a[2]) { song = clean(a[2]).trim(); flush() } return }
-                const g = line.match(/^Song\s*:\s*(.*)$/i)
-                if (g) { song = clean(g[1]).trim(); flush() }
-            })
-            flush()
-            return out
-        }
-        const anitousenGet = (url, what) => getText(url, what)
-        // anison.online: search the songs by title, open the best matching anime page, read its Opening / Ending entries
-        const ANISON = "https://anison.online/en/"
-        const plainText = (html) => clean(html).replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ")
-            .replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|li|h\d|tr|section|a|span|td|th|ul|ol)>/gi, "\n").replace(/<[^>]+>/g, "")
-            .replace(/&amp;/g, "&").replace(/&quot;/g, "\"").replace(/&#0?39;|&apos;/g, "'").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
-        // the names to search with: every title (English, romaji, Japanese, synonyms) and the same without "Part 1 & 2" / "Cour" wording
-        function searchNames(names) {
-            const out = []
-            ;(names || []).forEach((n) => {
-                const base = clean(n)
-                const cut = base.replace(/\b(part|cour)\s*\d+(\s*(&|and|-)\s*\d+)?/gi, " ").replace(/\s+/g, " ").trim()
-                ;[base, cut].forEach((x) => { if (x && out.indexOf(x) < 0) out.push(x) })
-            })
-            return out
-        }
-        // how well a title found on a site matches a name we know (1 = all words / the exact Japanese text)
-        function nameHit(name, found) {
-            const w = words(name)
-            if (!w.length) return clean(found).indexOf(clean(name)) > -1 || clean(name).indexOf(clean(found)) > -1 ? 1 : 0
-            const f = words(found)
-            return f.join("").indexOf(w.join("")) > -1 ? 1 : w.filter((x) => f.indexOf(x) > -1).length / w.length
-        }
-        function parseAnison(html) {
-            const lines = plainText(html).split("\n").map((x) => x.replace(/\s+/g, " ").trim()).filter((x) => x)
-            const out = { op: [], ed: [] }
-            const seen = {}
-            for (let i = 0; i < lines.length - 1; i++) {
-                const role = /^(Opening|Ending)$/i.exec(lines[i])
-                if (!role) continue
-                let j = i + 1
-                const title = lines[j]
-                if (!title || /^(Opening|Ending|Insert|Theme)$/i.test(title) || /^\d+ BPM$/i.test(title)) continue
-                j++
-                while (j < lines.length && /^\d+ BPM$/i.test(lines[j])) j++
-                const artist = lines[j] && !/^(Opening|Ending|Insert|Theme|YouTube)$/i.test(lines[j]) && lines[j].length < 80 ? lines[j] : ""
-                const kind = role[1].toLowerCase() === "opening" ? "op" : "ed"
-                const key = kind + "|" + title.toLowerCase()
-                if (seen[key]) continue
-                seen[key] = true
-                out[kind].push({ label: (kind === "op" ? "OP " : "ED ") + (out[kind].length + 1), title: title, artist: artist, link: "", ranges: [] })
-            }
-            return out
-        }
         // anisongdb.com: one POST finds songs by anime name; every row says which AniList and MAL id it belongs to, so the right anime is picked by id.
         // The request is the same one the website sends. Song types look like "Opening 1" / "Ending 2" / "Insert Song" (inserts are left out).
         function postJson(url, body, what) {
@@ -470,59 +311,8 @@ function init() {
             }
             throw new Error("AnisongDB has no entry for " + (tried.join(" / ") || "this anime"))
         }
-        async function fromAnison(names) {
-            const tried = []
-            for (const name of searchNames(names).slice(0, 4)) {
-                const html = await getText(ANISON + "song?search_text=" + encodeURIComponent(name) + "&bpm=0", "Anison")
-                const found = {}
-                const re = /<a[^>]+href="(?:https?:\/\/anison\.online)?\/en\/anime\/(\d+)"[^>]*>([^<]{2,200})<\/a>/gi
-                let m
-                while ((m = re.exec(html))) {
-                    const text = clean(m[2]).trim()
-                    if (!text || text.indexOf("/en/anime/") === 0) continue
-                    found[m[1]] = found[m[1]] || text
-                }
-                let best = null
-                Object.keys(found).forEach((id) => {
-                    const hit = Math.max.apply(null, (names || []).map((n) => nameHit(n, found[id])).concat([0]))
-                    if (!best || hit > best.hit) best = { id: id, hit: hit }
-                })
-                tried.push(name)
-                if (best && best.hit >= 0.7) {
-                    const got = parseAnison(await getText(ANISON + "anime/" + best.id, "Anison"))
-                    if (got.op.length || got.ed.length) return got
-                }
-            }
-            throw new Error("anison.online has no page for " + (tried.join(" / ") || "this anime"))
-        }
-        async function fromAnitousen(names) {
-            const tried = []
-            for (const name of (names || []).slice(0, 2)) {
-                const wanted = words(name)
-                if (!wanted.length) continue
-                const html = await anitousenGet(ANITOUSEN + "/index.php?do=search&subaction=search&story=" + encodeURIComponent(name), "anitousen")
-                const seen = {}
-                let best = null
-                const re = /href="(https?:\/\/anitousen\.com\/\d+-[^"#?]+\.html)"/gi
-                let m
-                while ((m = re.exec(html))) {
-                    if (seen[m[1]]) continue
-                    seen[m[1]] = true
-                    const slug = words(m[1].replace(/^.*\/\d+-/, "").replace(/\.html$/, ""))
-                    const joined = slug.join("")
-                    const hit = joined.indexOf(wanted.join("")) > -1 ? 1 : wanted.filter((w) => slug.indexOf(w) > -1).length / wanted.length
-                    if (!best || hit > best.hit) best = { url: m[1], hit: hit }
-                }
-                tried.push(name)
-                if (best && best.hit >= 0.6) {
-                    const found = parseAnitousen(await anitousenGet(best.url, "anitousen"))
-                    if (found.op.length || found.ed.length) return found
-                }
-            }
-            throw new Error("anitousen has no page for " + (tried.join(" / ") || "this anime"))
-        }
         // ------------------------------------------------------------ a direct video of each song
-        // AnimeThemes gives a video link itself; otherwise the first YouTube result that looks like the song (not a full episode)
+        // The first YouTube result that looks like the song (not a full episode)
         const normTitle = (t) => clean(t).replace(/\([^)]*\)/g, " ").replace(/\[[^\]]*\]/g, " ")
         // the short name of an anime (an abbreviation such as "Tensura" when AniList lists one), else its title
         function shortName(names, title) {
@@ -610,15 +400,11 @@ function init() {
                 themeCache[malId] = saved.data
                 return saved.data
             }
-            // every ticked source is asked at the same time, in this order: AnisongDB, MyAnimeList, Jikan, AnimeThemes, anitousen, anison.online.
+            // every ticked source is asked at the same time, in this order: AnisongDB, MyAnimeList.
             // The fullest list wins; when two lists are equally full the earlier source in that order wins.
             const all = [
                 { key: "anisongdb", name: "AnisongDB", run: () => fromAnisongDb(names, anilistId, malId) },
                 { key: "mal", name: "MyAnimeList", run: () => fromMalPage(malId) },
-                { key: "jikan", name: "Jikan", run: () => fromJikan(malId) },
-                { key: "animethemes", name: "AnimeThemes", run: () => fromAnimeThemes(malId, anilistId, names) },
-                { key: "anitousen", name: "anitousen", run: () => fromAnitousen(names) },
-                { key: "anison", name: "anison.online", run: () => fromAnison(names) },
             ]
             const active = all.filter((x) => settings.src[x.key])
             if (!active.length) throw new Error("every song site is switched off in the tray")
@@ -628,20 +414,6 @@ function init() {
                 if (!x || !songCount(x)) return
                 bySite[active[i].key] = { op: dedupeSongs(x.op, "OP ", active[i].name), ed: dedupeSongs(x.ed, "ED ", active[i].name) }
             })
-            // optional: when 3 or more sites answered, a song that only one of them lists is left out
-            const have = Object.keys(bySite)
-            if (settings.dropLone && have.length >= 3) {
-                const count = {}
-                have.forEach((k) => {
-                    const seenHere = {}
-                    ;[].concat(bySite[k].op, bySite[k].ed).forEach((t) => { const key = songKey(t); if (!seenHere[key]) { seenHere[key] = 1; count[key] = (count[key] || 0) + 1 } })
-                })
-                have.forEach((k) => {
-                    const op = bySite[k].op.filter((t) => count[songKey(t)] >= 2)
-                    const ed = bySite[k].ed.filter((t) => count[songKey(t)] >= 2)
-                    if (op.length + ed.length) bySite[k] = { op: dedupeSongs(op, "OP ", SITE_LABEL[k]), ed: dedupeSongs(ed, "ED ", SITE_LABEL[k]) }
-                })
-            }
             let winKey = ""
             active.forEach((x) => { const b = bySite[x.key]; if (b && (!winKey || songCount(b) > songCount(bySite[winKey]))) winKey = x.key })
             const report = got.report.concat(all.filter((x) => !settings.src[x.key]).map((x) => ({ name: x.name, state: "off" })))
@@ -893,6 +665,32 @@ function init() {
         const dbState = ctx.state(0)
         const dbRead = () => { const d = readStore("db", null); return d && d.anime ? d : { anime: {} } }
         const dbWrite = (d) => { writeStore("db", d); dbState.set(dbState.get() + 1) }
+        // searches the songs of every saved anime again, one after the other, and replaces the saved lists
+        let refreshing = false
+        function refreshAll() {
+            if (refreshing) return
+            const d = dbRead()
+            const ids = Object.keys(d.anime).filter((id) => Number(d.anime[id].malId) > 0)
+            if (!ids.length) { shareMsg("No saved anime to search again."); pushPage(); return }
+            refreshing = true
+            let i = 0, done = 0, failed = 0
+            const step = () => {
+                if (i >= ids.length) { refreshing = false; shareMsg("Searched the songs again for " + done + " anime" + (failed ? " (" + failed + " found nothing or failed)" : "") + "."); pushPage(); return }
+                const id = ids[i++]
+                const a = dbRead().anime[id] || {}
+                shareMsg("Searching the songs again: " + i + " of " + ids.length + " (" + clean(a.title).slice(0, 60) + ")")
+                pushPage()
+                const malId = Number(a.malId)
+                delete themeCache[malId]
+                writeStore("themes7-" + malId, null)
+                themes(malId, [a.title, a.short].filter((x) => x), Number(id)).then((res) => {
+                    if (res && songCount(res)) { dbSaveThemes({ id: Number(id), idMal: malId, title: { userPreferred: a.title }, short: a.short }, shown(Number(id), { data: res })); done++ }
+                    else failed++
+                    ctx.setTimeout(step, 1500)
+                }, () => { failed++; ctx.setTimeout(step, 1500) })
+            }
+            step()
+        }
         // tidies what is already saved: the same song twice becomes one, songs without a title go; labels are kept as they are
         function cleanDatabase() {
             const d = dbRead()
@@ -1238,6 +1036,7 @@ function init() {
         function barHtml(id) {
             const s = states[id] || { status: "loading", title: "" }
             const ep = s.episode || 0
+            const makeBody = (kind) => {
             let body = ""
             if (s.status === "nomal") body = "<div class=\"fop-warn\">AniList has no MyAnimeList id for this anime, so its songs can't be looked up.</div>"
             else if (s.status === "loading") body = "<div class=\"fop-s\" style=\"padding:.6rem\">Loading the openings and endings...</div>"
@@ -1250,8 +1049,8 @@ function init() {
                         + (sub ? "<div class=\"fop-s\">" + esc(sub) + "</div>" : "") + "</div><div style=\"display:flex;flex-direction:column;align-items:flex-end;gap:.25rem\"><span class=\"fop-tag" + (t.label.indexOf("ED") === 0 ? " fop-e" : "") + "\">" + esc(t.label) + "</span><span class=\"fop-yt\">" + (t.link ? "Video" : "Search") + "</span><span class=\"fop-hide\" data-fop-act=\"hide\" data-fop-arg=\"" + id + "|" + esc(songKey(t)) + "\" title=\"Hide this song for this anime\">Hide</span></div></div>"
                 }
                 const v = shown(id, s)
-                v.op.forEach((t) => rows.push(one(t)))
-                v.ed.forEach((t) => rows.push(one(t)))
+                if (kind !== "ed") v.op.forEach((t) => rows.push(one(t)))
+                if (kind !== "op") v.ed.forEach((t) => rows.push(one(t)))
                 if (s.linkProblem && rows.length && !rows.some((r) => r.indexOf("Open the video") > -1)) rows.push("<div class=\"fop-s\" style=\"padding:.4rem .6rem\">Could not look the videos up (" + esc(s.linkProblem.slice(0, 160)) + "), so the rows open a YouTube search.</div>")
                 body = rows.length ? rows.join("") : "<div class=\"fop-s\" style=\"padding:.6rem\">" + (v.hidden ? "Every song of this anime is hidden." : "No openings or endings are listed for this anime.") + "</div>"
                 if (v.sites.length > 1 || v.hidden) body += "<div class=\"fop-sep\"></div>"
@@ -1259,15 +1058,20 @@ function init() {
                 if (v.hidden) body += "<div class=\"fop-act\" data-fop-act=\"unhide\" data-fop-arg=\"" + id + "\">Show the " + v.hidden + " hidden song" + (v.hidden === 1 ? "" : "s") + "</div>"
                 if (s.skip && (s.skip.op.length || s.skip.ed.length)) {
                     const bits = []
-                    s.skip.op.forEach((x) => bits.push("OP " + mmss(x.startTime) + "-" + mmss(x.endTime)))
-                    s.skip.ed.forEach((x) => bits.push("ED " + mmss(x.startTime) + "-" + mmss(x.endTime)))
+                    if (kind !== "ed") s.skip.op.forEach((x) => bits.push("OP " + mmss(x.startTime) + "-" + mmss(x.endTime)))
+                    if (kind !== "op") s.skip.ed.forEach((x) => bits.push("ED " + mmss(x.startTime) + "-" + mmss(x.endTime)))
                     body += "<div class=\"fop-s\" style=\"padding:.4rem .6rem\">Skip times for episode " + ep + ": " + esc(bits.join("   ")) + "</div>"
                 }
             }
-            const menu = "<div class=\"fop-menu\">" + body
-                + "</div>"
+            return body
+            }
             const dim = s.status === "nomal" || s.status === "error"
-            return CSS + "<div class=\"fop-btn" + (dim ? " fop-dim" : "") + "\" data-fop-act=\"menu\" title=\"Openings and endings\">" + ICON_NOTE + "<span>OP / ED</span></div>" + menu
+            const btn = (k, label, title) => "<div class=\"fop-btn" + (dim ? " fop-dim" : "") + "\" data-fop-act=\"menu\" data-fop-arg=\"" + k + "\" title=\"" + title + "\">" + ICON_NOTE + "<span>" + label + "</span></div>"
+            const menu = (k) => "<div class=\"fop-menu\" data-kind=\"" + k + "\">" + makeBody(k) + "</div>"
+            if (!settings.split) return CSS + btn("all", "OP / ED", "Openings and endings") + menu("all")
+            // two buttons: one for the openings, one for the endings (each can be switched off in the tray)
+            return CSS + (settings.showOp ? btn("op", "OP", "Openings") : "") + (settings.showEd ? btn("ed", "ED", "Endings") : "")
+                + (settings.showOp ? menu("op") : "") + (settings.showEd ? menu("ed") : "")
         }
 
         let lastSig = ""
@@ -1319,7 +1123,7 @@ function init() {
 
         // ------------------------------------------------------------ the page script (clicks are handled in the page, instantly)
         function fopClient() {
-            var VERSION = "6"
+            var VERSION = "7"
             if (window.__fopClient === VERSION) return
             if (typeof window.__fopDispose === "function") { try { window.__fopDispose() } catch (e) {} }
             window.__fopClient = VERSION
@@ -1336,6 +1140,7 @@ function init() {
             // The menu is drawn on the page itself (not inside the app's button row), so the app redrawing that row can never
             // close it, nothing is drawn over it, and it is fully opaque. It stays open until you click outside it.
             var wantOpen = false
+            var openKind = "all"
             var openHref = ""
             var host = null
             var lastHtml = ""
@@ -1362,14 +1167,15 @@ function init() {
                         st.textContent = css.textContent
                         document.head.appendChild(st)
                     }
-                    var m = bar.querySelector(".fop-menu")
+                    var m = bar.querySelector(".fop-menu[data-kind=\"" + openKind + "\"]")
                     if (m && m.innerHTML !== lastHtml) {
                         var keep = host.scrollTop
                         lastHtml = m.innerHTML
                         host.innerHTML = lastHtml
                         host.scrollTop = keep
                     }
-                    var r = bar.getBoundingClientRect()
+                    var anchor = bar.querySelector("[data-fop-act=\"menu\"][data-fop-arg=\"" + openKind + "\"]") || bar
+                    var r = anchor.getBoundingClientRect()
                     lastRect = { left: r.left, top: r.top, bottom: r.bottom }
                 }
                 if (!lastRect) return
@@ -1398,8 +1204,9 @@ function init() {
                 var act = t.getAttribute("data-fop-act")
                 var arg = t.getAttribute("data-fop-arg") || ""
                 if (act === "menu") {
-                    if (wantOpen) closeMenus()
-                    else { wantOpen = true; openHref = location.href; placeMenus() }
+                    var kind = arg || "all"
+                    if (wantOpen && openKind === kind) closeMenus()
+                    else { wantOpen = true; openKind = kind; lastHtml = ""; lastRect = null; openHref = location.href; placeMenus() }
                     return
                 }
                 if (act === "yt") { window.open(arg, "_blank", "noopener"); return }
@@ -1721,34 +1528,9 @@ function init() {
             settings.src.mal = !!(event && event.value !== undefined ? event.value : srcRef_mal.current)
             saveSettings()
         })
-        const srcRef_jikan = ctx.fieldRef(settings.src.jikan)
-        ctx.registerEventHandler("fop-src-jikan", (event) => {
-            settings.src.jikan = !!(event && event.value !== undefined ? event.value : srcRef_jikan.current)
-            saveSettings()
-        })
-        const srcRef_animethemes = ctx.fieldRef(settings.src.animethemes)
-        ctx.registerEventHandler("fop-src-animethemes", (event) => {
-            settings.src.animethemes = !!(event && event.value !== undefined ? event.value : srcRef_animethemes.current)
-            saveSettings()
-        })
-        const srcRef_anitousen = ctx.fieldRef(settings.src.anitousen)
-        ctx.registerEventHandler("fop-src-anitousen", (event) => {
-            settings.src.anitousen = !!(event && event.value !== undefined ? event.value : srcRef_anitousen.current)
-            saveSettings()
-        })
-        const srcRef_anison = ctx.fieldRef(settings.src.anison)
-        ctx.registerEventHandler("fop-src-anison", (event) => {
-            settings.src.anison = !!(event && event.value !== undefined ? event.value : srcRef_anison.current)
-            saveSettings()
-        })
         const cleanRef = ctx.fieldRef(settings.cleanStart)
         ctx.registerEventHandler("fop-clean", (event) => {
             settings.cleanStart = !!(event && event.value !== undefined ? event.value : cleanRef.current)
-            saveSettings()
-        })
-        const loneRef = ctx.fieldRef(settings.dropLone)
-        ctx.registerEventHandler("fop-lone", (event) => {
-            settings.dropLone = !!(event && event.value !== undefined ? event.value : loneRef.current)
             saveSettings()
         })
         ctx.registerEventHandler("fop-cleannow", () => {
@@ -1766,44 +1548,81 @@ function init() {
             settings.name = clean(event && event.value !== undefined ? event.value : nameRef.current).trim().slice(0, 40)
             saveSettings()
         })
+        // the Songs and Errors parts of the tray open and close with their buttons
+        const trayOpen = { songs: false, errors: false }
+        ctx.registerEventHandler("fop-tog-songs", () => { trayOpen.songs = !trayOpen.songs; bump() })
+        ctx.registerEventHandler("fop-tog-errors", () => { trayOpen.errors = !trayOpen.errors; bump() })
+        const splitRef = ctx.fieldRef(settings.split)
+        const showOpRef = ctx.fieldRef(settings.showOp)
+        const showEdRef = ctx.fieldRef(settings.showEd)
+        ctx.registerEventHandler("fop-split", (event) => {
+            settings.split = !!(event && event.value !== undefined ? event.value : splitRef.current)
+            saveSettings()
+            lastSig = ""
+            scheduleBar(0, true)
+            bump()
+        })
+        ctx.registerEventHandler("fop-showop", (event) => {
+            settings.showOp = !!(event && event.value !== undefined ? event.value : showOpRef.current)
+            saveSettings()
+            lastSig = ""
+            scheduleBar(0, true)
+        })
+        ctx.registerEventHandler("fop-showed", (event) => {
+            settings.showEd = !!(event && event.value !== undefined ? event.value : showEdRef.current)
+            saveSettings()
+            lastSig = ""
+            scheduleBar(0, true)
+        })
         tray.render(() => {
             cur.get()
             const c = cur.get()
             const items = [tray.text("Find OP and END", { style: { fontWeight: "600", fontSize: "1rem" } })]
             const s = states[c.id || currentId()]
+            const tv = s && s.data ? shown(c.id || currentId(), s) : null
+            const songItems = []
+            const errorItems = []
             if (s && s.title) {
                 items.push(tray.text(s.title + (s.episode ? "  -  episode " + s.episode : ""), { style: { opacity: "0.8" } }))
-                if (s.status === "error") items.push(tray.text("Could not load the songs: " + s.error, { style: { color: "#ef4444", fontSize: "0.8rem" } }))
-                else if (s.status === "nomal") items.push(tray.text("No MyAnimeList id on AniList for this anime.", { style: { color: "#f59e0b", fontSize: "0.8rem" } }))
+                if (s.status === "nomal") items.push(tray.text("No MyAnimeList id on AniList for this anime.", { style: { color: "#f59e0b", fontSize: "0.8rem" } }))
                 else if (s.status === "loading") items.push(tray.text("Loading...", { style: { opacity: "0.6" } }))
-                else if (s.data) {
-                    if (s.data.report) items.push(tray.text("Sites: " + reportText(s.data.report), { style: { fontSize: "0.75rem", opacity: "0.7" } }))
-                    const md = readStore("maldebug", null)
-                    if (md && md.found) items.push(tray.text("MyAnimeList page " + md.id + ": " + md.page + " characters, readings found " + md.found.join(" / ") + " songs. Text there: " + clean(md.near).slice(0, 420), { style: { fontSize: "0.7rem", opacity: "0.6" } }))
-                    if (md.raw) items.push(tray.text("Page code there: " + clean(md.raw).replace(/\s+/g, " ").slice(0, 1000), { style: { fontSize: "0.65rem", opacity: "0.6", fontFamily: "monospace", wordBreak: "break-all" } }))
-                    const tv = shown(c.id || currentId(), s)
+                if (s.status === "error") errorItems.push(tray.text("Could not load the songs: " + s.error, { style: { color: "#ef4444", fontSize: "0.8rem" } }))
+                if (tv) {
                     ;[].concat(tv.op, tv.ed).forEach((t) => {
-                        items.push(tray.flex([
+                        songItems.push(tray.flex([
                             tray.badge(t.label, { intent: inRanges(t, s.episode) ? "success" : "gray", size: "sm" }),
                             tray.text(t.title + (t.artist ? "  -  " + t.artist : ""), {}),
                         ], { gap: 2, style: { alignItems: "center", flexWrap: "wrap" } }))
                     })
+                    if (!songItems.length) songItems.push(tray.text("No songs to show for this anime.", { style: { opacity: "0.6", fontSize: "0.8rem" } }))
+                    if (s.data.report) errorItems.push(tray.text("Sites: " + reportText(s.data.report), { style: { fontSize: "0.75rem", opacity: "0.7" } }))
+                    const md = readStore("maldebug", null)
+                    if (md && md.found) errorItems.push(tray.text("MyAnimeList page " + md.id + ": " + md.page + " characters, readings found " + md.found.join(" / ") + " songs. Text there: " + clean(md.near).slice(0, 420), { style: { fontSize: "0.7rem", opacity: "0.6" } }))
+                    if (md && md.raw) errorItems.push(tray.text("Page code there: " + clean(md.raw).replace(/\s+/g, " ").slice(0, 1000), { style: { fontSize: "0.65rem", opacity: "0.6", fontFamily: "monospace", wordBreak: "break-all" } }))
                 }
             }
             else items.push(tray.text("Open an anime page and press the OP / ED button, or play an episode.", { style: { opacity: "0.6" } }))
+            if (!errorItems.length) errorItems.push(tray.text("No errors for this anime.", { style: { opacity: "0.6", fontSize: "0.8rem" } }))
+            const nSongs = tv ? tv.op.length + tv.ed.length : 0
+            items.push(tray.flex([
+                tray.button((trayOpen.songs ? "\u25be " : "\u25b8 ") + "Songs" + (nSongs ? " (" + nSongs + ")" : ""), { onClick: "fop-tog-songs", size: "sm" }),
+                tray.button((trayOpen.errors ? "\u25be " : "\u25b8 ") + "Errors", { onClick: "fop-tog-errors", size: "sm" }),
+            ], { gap: 2 }))
+            if (trayOpen.songs) songItems.forEach((x) => items.push(x))
+            if (trayOpen.errors) errorItems.forEach((x) => items.push(x))
             items.push(tray.div([], { style: { borderTop: "1px solid rgba(255,255,255,0.1)", marginTop: "0.25rem" } }))
             items.push(tray.text("Search the songs on these sites (turn off the ones that give wrong results):", { style: { fontSize: "0.8rem", opacity: "0.8" } }))
             items.push(tray.switch("AnisongDB", { fieldRef: srcRef_anisongdb, onChange: "fop-src-anisongdb", side: "right" }))
             items.push(tray.switch("MyAnimeList", { fieldRef: srcRef_mal, onChange: "fop-src-mal", side: "right" }))
-            items.push(tray.switch("Jikan", { fieldRef: srcRef_jikan, onChange: "fop-src-jikan", side: "right" }))
-            items.push(tray.switch("AnimeThemes", { fieldRef: srcRef_animethemes, onChange: "fop-src-animethemes", side: "right" }))
-            items.push(tray.switch("anitousen", { fieldRef: srcRef_anitousen, onChange: "fop-src-anitousen", side: "right" }))
-            items.push(tray.switch("anison.online", { fieldRef: srcRef_anison, onChange: "fop-src-anison", side: "right" }))
             items.push(tray.button("Search this anime's songs again", { onClick: "fop-refetch", size: "sm" }))
             items.push(tray.switch("Tidy the Songs database when the plugin starts (merge repeated songs, drop songs without a title)", { fieldRef: cleanRef, onChange: "fop-clean", side: "right" }))
-            items.push(tray.switch("Leave out songs that only one site lists (when 3 or more sites answered; real songs only one site knows are lost too)", { fieldRef: loneRef, onChange: "fop-lone", side: "right" }))
             items.push(tray.button("Tidy the Songs database now", { onClick: "fop-cleannow", size: "sm" }))
             items.push(tray.switch("Show the OP / ED button on anime pages", { fieldRef: buttonRef, onChange: "fop-button", side: "right" }))
+            items.push(tray.switch("Two separate buttons, OP and ED, instead of one OP / ED button", { fieldRef: splitRef, onChange: "fop-split", side: "right" }))
+            if (settings.split) items.push(tray.div([
+                tray.switch("Show the OP button", { fieldRef: showOpRef, onChange: "fop-showop", side: "right" }),
+                tray.switch("Show the ED button", { fieldRef: showEdRef, onChange: "fop-showed", side: "right" }),
+            ], { style: { marginLeft: "1rem", paddingLeft: "0.75rem", borderLeft: "2px solid rgba(255,255,255,0.15)", display: "flex", flexDirection: "column", gap: "0.5rem" } }))
             items.push(tray.switch("Fill in missing skip times from AniSkip", { fieldRef: skipRef, onChange: "fop-skip", side: "right" }))
             items.push(tray.switch("Keep the anime name in a song's YouTube search", { fieldRef: keepRef, onChange: "fop-keep", side: "right" }))
             items.push(tray.input({ label: "Your name on Songs database entries (empty = your AniList name)", fieldRef: nameRef, onChange: "fop-name", placeholder: contributor() }))
@@ -2120,7 +1939,7 @@ function init() {
                 + "<label><input type=\"checkbox\" data-k=\"onAnime\">When I finish the last episode of an anime</label>"
                 + "<label><input type=\"checkbox\" data-k=\"onStart\">When Seanime starts</label>"
                 + "<label><input type=\"checkbox\" data-k=\"daily\">Once a day while Seanime is open</label>"
-                + "<button data-sh=\"send\">Send now</button> <button data-sh=\"pull\">Download now</button><div id=\"shmsg\" class=\"dim\"></div></details>"
+                + "<button data-sh=\"send\">Send now</button> <button data-sh=\"pull\">Download now</button> <button data-sh=\"resend\" title=\"Forget what was already sent and send every saved skip time and song list again (for example after the online tables were emptied)\">Send everything again</button> <button data-sh=\"refreshall\" title=\"Search the songs of every saved anime again and replace the saved lists\">Search every saved anime's songs again</button><div id=\"shmsg\" class=\"dim\"></div></details>"
                 + "<input id=\"q\" placeholder=\"Search anime or song\"><div id=\"out\"></div><script>"
                 + "var D=null,S=null,open={},openEps={};"
                 + "function drawShare(){if(!S)return;var c=document.querySelectorAll('#sh [data-k]');for(var i=0;i<c.length;i++){c[i].checked=!!S[c[i].getAttribute('data-k')];}var m=document.getElementById('shmsg');m.textContent=S.busy?'Working...':(S.msg||'');var b=document.querySelectorAll('#sh [data-sh]');for(var j=0;j<b.length;j++){b[j].disabled=!!S.busy;}}"
@@ -2172,6 +1991,8 @@ function init() {
         })
         wv.channel.on("sdb:send", () => { sendNow().catch(() => {}) })
         wv.channel.on("sdb:pull", () => { pullNow().catch(() => {}) })
+        wv.channel.on("sdb:resend", () => { writeStore("sent", {}); sendNow().catch(() => {}) })
+        wv.channel.on("sdb:refreshall", () => { refreshAll() })
         wv.channel.on("sdb:rmsong", (p) => {
             const v = clean(p && p.v)
             const cut = v.indexOf("|")

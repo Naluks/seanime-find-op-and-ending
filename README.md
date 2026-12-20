@@ -19,7 +19,7 @@ Find OP and END adds an **OP / ED** button to every anime page with the songs of
 ### On the anime page
 - An **OP / ED** button, in the same style as Sequel Alert's, opens a menu of every opening and ending, always labelled OP 1, OP 2, ED 1, ED 2... Each row shows the song, the artist, the episodes it is used in and a link that opens a video of the song (the AnimeThemes video, or the first YouTube / Piped result that looks like the song; full episodes are skipped). When no video is found the link searches YouTube and the menu says why.
 
-- Songs come from AnisongDB, MyAnimeList, Jikan, AnimeThemes, anitousen and anison.online (each can be switched off in the tray); the fullest list wins. Each song shows which site it came from, and has a small **Hide** button: a hidden song stays hidden for that anime (a "Show the hidden songs" row at the bottom brings them back). When two or more sites gave songs, a "Songs from" row at the bottom switches between the fullest list (automatic) and one single site, remembered per anime. Hidden songs and the site choice also decide what goes into the Songs database and what is shared.
+- Songs come from two sites, AnisongDB and MyAnimeList (each can be switched off in the tray); the fullest list wins. Each song shows which site it came from, and has a small **Hide** button: a hidden song stays hidden for that anime (a "Show the hidden songs" row at the bottom brings them back). When two or more sites gave songs, a "Songs from" row at the bottom switches between the fullest list (automatic) and one single site, remembered per anime. Hidden songs and the site choice also decide what goes into the Songs database and what is shared.
 - The menu is drawn on top of the page, fully opaque, and scrolls when the list is long. It only closes when you click outside it or press the button again.
 
 ### While you watch
@@ -43,11 +43,13 @@ Open **Songs database** in the sidebar and expand **Community sharing**. Everyth
 
 ### Cleaning up wrong songs
 - On the **Songs database** page every song has a **Remove** link (and every anime a **Remove from database** button). A removed song is also hidden for that anime in the OP / ED menu and is not shared.
-- The tray has two switches: **Tidy the Songs database when the plugin starts** (on by default: repeated songs merged, songs without a title dropped) and **Leave out songs that only one site lists** (off by default, applies when 3 or more sites answered). **Tidy the Songs database now** does the first one on demand.
+- On the Songs database page, **Search every saved anime's songs again** refreshes all saved lists, and in the Community sharing box **Send everything again** sends the whole database again (use it after emptying the online tables).
+- The tray has a switch **Tidy the Songs database when the plugin starts** (on by default: repeated songs merged, songs without a title dropped) and a **Tidy the Songs database now** button.
 - Hiding a song in the OP / ED menu numbers what is left again from 1.
 
 ### Tray icon
-- The same list and the per-site report (plus what the MyAnimeList page contained, for tracking down a wrong list) ("Sites: MyAnimeList 2 songs, Jikan too slow, ..."), switches to show the OP / ED button and to fill in missing skip times, and the name used for "contributed by" (empty = your AniList name).
+- **Songs** and **Errors** buttons open and close the song list and the error details. A switch makes the OP / ED button two buttons, OP and ED; a submenu then lets you switch either one off.
+- The same list and the per-site report (plus what the MyAnimeList page contained, for tracking down a wrong list) ("Sites: AnisongDB 5 songs, MyAnimeList 4 songs"), switches to show the OP / ED button and to fill in missing skip times, and the name used for "contributed by" (empty = your AniList name).
 
 ## Requirements
 
@@ -81,7 +83,7 @@ Open **Songs database** in the sidebar and expand **Community sharing**. Everyth
 | `storage` | Remembers song lists for a week, your settings and the Songs database. |
 | `anilist` | Reads the MyAnimeList id of the anime you are on. |
 | `database` | Reads your AniList username for "contributed by". |
-| Network | `api.aniskip.com`, `api.jikan.moe`, `api.animethemes.moe`, `myanimelist.net`, `anitousen.com`, `anison.online`, `anisongdb.com` (songs and skip times), `www.youtube.com`, `pipedapi.kavin.rocks`, `api.piped.private.coffee` (song videos), `raw.githubusercontent.com` (Open Anime Timestamps file), `ycqkuszusmaivnjydocw.supabase.co` (the community database, only used with the sharing options). Nothing else. |
+| Network | `api.aniskip.com`, `myanimelist.net`, `anisongdb.com` (songs and skip times), `www.youtube.com`, `pipedapi.kavin.rocks`, `api.piped.private.coffee` (song videos), `raw.githubusercontent.com` (Open Anime Timestamps file), `ycqkuszusmaivnjydocw.supabase.co` (the community database, only used with the sharing options). Nothing else. |
 | `dom-script-manipulation` (unsafe flag) | Runs a small script on the page so the button and its menu react on the first click. |
 
 ## How to use it
@@ -97,6 +99,8 @@ Open **Songs database** in the sidebar and expand **Community sharing**. Everyth
 - Torrent chapters cannot be copied between sources: Seanime gives plugins no access to them.
 
 ## Changelog
+- **2.11.0** - Tray: the song list and the error details (sites report, MyAnimeList page text) sit behind two buttons, Songs and Errors, that open and close; a switch for two separate buttons, OP and ED (each opens only its own list), with a small submenu to switch either button off; the `&nbsp` MyAnimeList sometimes puts in names is removed. Songs database page: **Send everything again** (forgets what was already sent, for when the online tables were emptied) and **Search every saved anime's songs again** (replaces the saved lists with fresh results, one anime at a time).
+- **2.10.0** - Only two song sites are left, AnisongDB and MyAnimeList; Jikan, AnimeThemes, anitousen and anison.online were removed (their network permissions too, and the "leave out songs only one site lists" switch, which needs 3 sites). Fixed the MyAnimeList reading: its page writes `&nbsp;` between the number and the title, which made the first opening and ending vanish and left a stray "Edit" after the last opening; both are handled now (confirmed against the page text shown in the tray).
 - **2.9.2** - Songs found by an older version are searched again, so AnisongDB and the other fixes apply to anime you had already opened (the saved lists were kept for 7 days).
 - **2.9.1** - MyAnimeList reading: a stray "Edit" label can no longer cut the song list short, `#1:` style numbering is understood, and the tray shows a piece of the MyAnimeList page code so a wrong list can be looked into.
 - **2.9.0** - New song source AnisongDB (anisongdb.com), asked first, with its own switch in the tray. It finds the anime by name but picks the right one by its AniList / MAL id, and its songs come numbered (Opening 1, Ending 2...); inserts and dubbed repeats are left out. Song sites now get 9 seconds to answer.
