@@ -260,6 +260,9 @@ function init() {
                 writeStore("maldebug", { id: malId, at: Date.now(), page: html.length, found: [songCount(a), songCount(b), songCount(c)], near: at < 0 ? "no 'Opening Theme' text on the page" : plain.slice(at, at + 420), raw: html.slice(Math.max(0, html.search(/theme-songs/) - 40), Math.max(0, html.search(/theme-songs/) - 40) + 1100) })
             }
             catch (e) {}
+            // last tidy-up of the words MAL puts around names: leftover "&nbsp" and the page's "Edit" link
+            const tidy = (t) => clean(t).replace(/&nbsp;?|\u00a0/gi, " ").replace(/\s+/g, " ").replace(/\s+Edit$/i, "").trim()
+            ;["op", "ed"].forEach((k) => { best[k] = best[k].map((t) => Object.assign({}, t, { title: tidy(t.title), artist: tidy(t.artist) })) })
             return best
         }
         const words = (t) => clean(t).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter((w) => w)
