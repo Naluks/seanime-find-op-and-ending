@@ -91,13 +91,12 @@ function init() {
             const id = ++reqId
             const answer = new Promise((resolve) => { pending[id] = resolve })
             bridge.setAttribute("data-req", JSON.stringify({ id: id, url: url }))
-            try {
-                const r = await timed(answer, 12000, what + " (page)")
+            return timed(answer, 12000, what + " (page)").then((r) => {
+                delete pending[id]
                 if (r.status === 404) return { missing: true, json: null }
                 if (r.status < 200 || r.status >= 300) throw new Error(what + " HTTP " + r.status + (r.status === 0 ? " " + r.body : ""))
                 return { missing: false, json: JSON.parse(r.body) }
-            }
-            finally { delete pending[id] }
+            }, (err) => { delete pending[id]; throw err })
         }
 
         // the first of several attempts that succeeds (all of them started at once)
@@ -666,7 +665,8 @@ function init() {
                     if (t.link) { bump(); scheduleBar(0, true) }
                 }
             }
-            finally { linkRunning = false }
+            catch (e) { console.log("Find OP and END: link look-up stopped: " + clean(e && e.message)) }
+            linkRunning = false
             try {
                 const k = Object.keys(states).find((x) => states[x] === s)
                 if (k) dbSaveThemes({ id: Number(k), idMal: s.malId, title: { userPreferred: s.title } }, s.data)
@@ -1109,6 +1109,31 @@ function init() {
         let renderStarted = 0
         let renderAgain = false
         let rowTries = 0
+        async function drawBarInner(id, force) {
+            const row = await soft(ctx.dom.queryOne(ROW), 3000)
+            if (row === TIMEOUT) return
+            if (!row) {
+                if (rowTries < 25) { rowTries++; ctx.setTimeout(() => scheduleBar(0, false), 600) }
+                return
+            }
+            rowTries = 0
+            let bar = await soft(ctx.dom.queryOne(BAR), 3000)
+            if (bar === TIMEOUT) return
+            if (!settings.button) {
+                if (bar) { bar.remove(); lastSig = "" }
+                return
+            }
+            ensure(id, null, 0)
+            const html = barHtml(id)
+            if (bar && !force && html === lastSig) return
+            lastSig = html
+            if (!bar) {
+                bar = await ctx.dom.createElement("div")
+                bar.setAttribute("data-fop-bar", "")
+                row.append(bar)
+            }
+            bar.setInnerHTML(html)
+        }
         async function drawBar(force) {
             const id = currentId()
             if (!id) return
@@ -1116,38 +1141,9 @@ function init() {
             if (rendering) { renderAgain = true; return }
             rendering = true
             renderStarted = Date.now()
-            try {
-                const row = await soft(ctx.dom.queryOne(ROW), 3000)
-                if (row === TIMEOUT) return
-                if (!row) {
-                    if (rowTries < 25) { rowTries++; ctx.setTimeout(() => scheduleBar(0, false), 600) }
-                    return
-                }
-                rowTries = 0
-                let bar = await soft(ctx.dom.queryOne(BAR), 3000)
-                if (bar === TIMEOUT) return
-                if (!settings.button) {
-                    if (bar) { bar.remove(); lastSig = "" }
-                    return
-                }
-                ensure(id, null, 0)
-                const html = barHtml(id)
-                if (bar && !force && html === lastSig) return
-                lastSig = html
-                if (!bar) {
-                    bar = await ctx.dom.createElement("div")
-                    bar.setAttribute("data-fop-bar", "")
-                    row.append(bar)
-                }
-                bar.setInnerHTML(html)
-            }
-            catch (e) {
-                console.warn("Find OP and END: could not draw the button", e)
-            }
-            finally {
-                rendering = false
-                if (renderAgain) { renderAgain = false; ctx.setTimeout(() => drawBar(false), 150) }
-            }
+            await drawBarInner(id, force).catch((e) => { console.warn("Find OP and END: could not draw the button", e) })
+            rendering = false
+            if (renderAgain) { renderAgain = false; ctx.setTimeout(() => drawBar(false), 150) }
         }
         let barTimer = null
         function scheduleBar(delay, force) {
@@ -1171,6 +1167,23 @@ function init() {
                 b.setAttribute("data-seq", String(Date.now()) + "-" + counter)
                 b.click()
             }
+            // keep the whole menu on screen: open it on the side with more room and scroll inside it when the list is long
+            function placeMenus() {
+                Array.prototype.forEach.call(document.querySelectorAll("[data-fop-bar][data-open]"), function (bar) {
+                    var m = bar.querySelector(".fop-menu")
+                    if (!m) return
+                    var r = bar.getBoundingClientRect()
+                    var above = r.top - 16
+                    var below = window.innerHeight - r.bottom - 16
+                    var need = m.scrollHeight + 8
+                    var up = need <= above || above >= below
+                    var room = Math.max(120, Math.floor(up ? above : below) - 8)
+                    m.style.maxHeight = room + "px"
+                    m.style.overflowY = "auto"
+                    if (up) { m.style.top = "auto"; m.style.bottom = "2.9rem" }
+                    else { m.style.bottom = "auto"; m.style.top = "2.9rem" }
+                })
+            }
             function closeMenus() {
                 Array.prototype.forEach.call(document.querySelectorAll("[data-fop-bar][data-open]"), function (e) { e.removeAttribute("data-open") })
             }
@@ -1186,7 +1199,7 @@ function init() {
                 var arg = t.getAttribute("data-fop-arg") || ""
                 if (act === "menu") {
                     var bar = t.closest("[data-fop-bar]")
-                    if (bar) { if (bar.hasAttribute("data-open")) bar.removeAttribute("data-open"); else bar.setAttribute("data-open", "") }
+                    if (bar) { if (bar.hasAttribute("data-open")) bar.removeAttribute("data-open"); else { bar.setAttribute("data-open", ""); placeMenus() } }
                     return
                 }
                 if (act === "yt") { window.open(arg, "_blank", "noopener"); return }
@@ -1389,7 +1402,7 @@ function init() {
             var fmDrawTimer = setInterval(function () { fmRead(); var p = document.querySelector("[data-fop-panel]"); if (p) fmDraw(p, false) }, 500)
             var fmReadTimer = setInterval(fmRead, 700)
 
-            var pollTimer = setInterval(function () { poll(); pollOpen() }, 300)
+            var pollTimer = setInterval(function () { poll(); pollOpen(); placeMenus() }, 300)
             window.__fopDispose = function () { clearInterval(fmTabTimer); clearInterval(fmDrawTimer); clearInterval(fmReadTimer); document.removeEventListener("keydown", fmKey, true); PTR.forEach(function (n) { document.removeEventListener(n, fmPointer, true) }); fmStyle.remove(); setArmed(""); Array.prototype.forEach.call(document.querySelectorAll("[data-fop-tab],[data-fop-panel]"), function (x) { x.remove() }); clearInterval(pollTimer); document.removeEventListener("click", onClick, true); window.__fopClient = null }
         }
 
@@ -1401,29 +1414,30 @@ function init() {
             setupRunning = true
             setupStarted = Date.now()
             try {
-                if (await soft(ctx.dom.queryOne(BRIDGE), 4000)) return
+                const have = await soft(ctx.dom.queryOne(BRIDGE), 4000)
+                if (!have) {
                 const bridge = await ctx.dom.createElement("div")
                 bridge.setAttribute("data-fop-bridge", "")
                 bridge.setCssText("display:none")
-                ctx.dom.asElement(bridge.id).addEventListener("click", async () => {
-                    try {
-                        const el = await ctx.dom.queryOne(BRIDGE)
-                        if (!el) return
-                        const act = String(await el.getAttribute("data-act"))
-                        if (act === "fetched") {
-                            const r = JSON.parse(String(await el.getAttribute("data-result")))
-                            if (pending[r.id]) pending[r.id](r)
-                            return
-                        }
-                        handle(act, String(await el.getAttribute("data-arg")))
-                    }
-                    catch (e) { console.warn("Find OP and END: could not handle a click", e) }
+                ctx.dom.asElement(bridge.id).addEventListener("click", () => {
+                    bridgeClick().catch((e) => { console.warn("Find OP and END: could not handle a click", e) })
                 })
                 const script = await ctx.dom.createElement("script")
                 script.setProperty("text", "(" + String(fopClient) + ")()")
+                }
             }
             catch (e) { console.warn("Find OP and END: setup failed", e) }
-            finally { setupRunning = false }
+            setupRunning = false
+        }
+        async function bridgeClick() {
+            const el = await ctx.dom.queryOne(BRIDGE)
+            if (!el) return
+            const act = String(await el.getAttribute("data-act"))
+            if (act === "fetched") {
+                const r = JSON.parse(String(await el.getAttribute("data-result")))
+                if (pending[r.id]) pending[r.id](r)
+            }
+            else handle(act, String(await el.getAttribute("data-arg")))
         }
 
         function handle(act, arg) {
@@ -1686,7 +1700,8 @@ function init() {
             pushPage()
             try {
                 const c = collectUnsent()
-                if (!c.rows.length && !c.songs.length) { share.lastSend = Date.now(); shareMsg("Nothing new to send."); return }
+                if (!c.rows.length && !c.songs.length) { share.lastSend = Date.now(); shareMsg("Nothing new to send.") }
+                else {
                 const sent = readStore("sent", {}) || {}
                 const sigOf = {}
                 c.marks.forEach((m) => { sigOf[m[2]] = m })
@@ -1697,9 +1712,11 @@ function init() {
                 writeStore("sent", sent)
                 share.lastSend = Date.now()
                 shareMsg("Sent " + a.ok + " skip times and " + b.ok + " song lists" + (a.bad + b.bad ? " (" + (a.bad + b.bad) + " refused by the database and skipped)" : "") + ".")
+                }
             }
             catch (e) { shareMsg("Could not send: " + clean(e && e.message ? e.message : e).slice(0, 200)) }
-            finally { sharing = false; pushPage() }
+            sharing = false
+            pushPage()
         }
         // community times, kept as { anilistId: { episode: { op: [{s,e,d,b,at}], ed: [...] } } }
         async function pullNow() {
@@ -1736,7 +1753,8 @@ function init() {
                 shareMsg("Downloaded " + added + " new entries. The community database now has times for " + eps + " episodes.")
             }
             catch (e) { shareMsg("Could not download: " + clean(e && e.message ? e.message : e).slice(0, 200)) }
-            finally { sharing = false; pushPage() }
+            sharing = false
+            pushPage()
         }
         function pickShared(list, dur) {
             const ok = (list || []).filter((c) => !(c.d > 60 && dur > 60 && Math.abs(c.d - dur) > 6))
