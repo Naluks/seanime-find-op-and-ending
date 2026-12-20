@@ -35,13 +35,19 @@ Open **Songs database** in the sidebar and expand **Community sharing**. Everyth
 - **Send my data** (any mix): after every episode (when it ends or the player is closed), when you finish the last episode of an anime, when Seanime starts, once a day while it is open, or the **Send now** button. Seanime has no "app closing" event, so closing the player and "when Seanime starts" cover that.
 - **Download:** the **Download now** button, or automatically when Seanime starts. Community times are only used when nothing else (chapters, AniSkip, Open Anime Timestamps, your own database) has them, so they never replace better data. If several people sent different times for an episode, the most common ones win. When no site lists an anime's songs, the songs another user shared are used.
 - **What is sent:** the anime's AniList id and title, episode number, OP / ED start and end, video length, where the times came from, the name you set in the tray (or your AniList name) and the song lists you saved. Times that came from AniSkip are not sent. Nothing else leaves your computer.
+- **Song lists, majority and reports:** every contributor's song list for an anime is kept separately (table `song_lists`, created with `supabase-setup.sql`). When the community songs are used, a song stays when most of the lists have it, and a song that 3 different people marked as wrong on the website is left out. The website shows the same combined list, with a **Report wrong** button on each song. Until `supabase-setup.sql` has been run in Supabase, the plugin keeps using the old single-list table and the website shows no Report buttons.
 - The data lives in a free Supabase database. The plugin holds only its public key, which can add entries and read them, but not change or delete anything.
 
 ### Songs database page
 - A sidebar page listing every anime you have watched or opened: its songs and, per episode, the OP / ED times, where they came from and "contributed by <name>". The per-episode skip times fold away. Searchable, with a remove button per anime. Stored on your computer; sharing is optional, see above.
 
+### Cleaning up wrong songs
+- On the **Songs database** page every song has a **Remove** link (and every anime a **Remove from database** button). A removed song is also hidden for that anime in the OP / ED menu and is not shared.
+- The tray has two switches: **Tidy the Songs database when the plugin starts** (on by default: repeated songs merged, songs without a title dropped) and **Leave out songs that only one site lists** (off by default, applies when 3 or more sites answered). **Tidy the Songs database now** does the first one on demand.
+- Hiding a song in the OP / ED menu numbers what is left again from 1.
+
 ### Tray icon
-- The same list and the per-site report ("Sites: MyAnimeList 2 songs, Jikan too slow, ..."), switches to show the OP / ED button and to fill in missing skip times, and the name used for "contributed by" (empty = your AniList name).
+- The same list and the per-site report (plus what the MyAnimeList page contained, for tracking down a wrong list) ("Sites: MyAnimeList 2 songs, Jikan too slow, ..."), switches to show the OP / ED button and to fill in missing skip times, and the name used for "contributed by" (empty = your AniList name).
 
 ## Requirements
 
@@ -91,6 +97,7 @@ Open **Songs database** in the sidebar and expand **Community sharing**. Everyth
 - Torrent chapters cannot be copied between sources: Seanime gives plugins no access to them.
 
 ## Changelog
+- **2.8.0** - Remove link on every song of the Songs database page; two clean-up switches in the tray (tidy the database on start, leave out songs only one site lists) and a "tidy now" button; several people's song lists are compared and the majority wins, and the website has a Report wrong button (run `supabase-setup.sql` once); hiding a song numbers the rest again from 1; a third way of reading the MyAnimeList page and a note in the tray of what each way found.
 - **2.7.0** - Hide button on each song and a "Songs from" choice per anime (fullest list or one site), each song says which site it came from. The per-site report moved from the menu to the tray. Menu fixes: it was closing by itself because the plugin's own background messages counted as clicks outside the menu (this was the real cause); it is now drawn on the page, fully opaque, above everything, and the app redrawing the button row can no longer close it.
 - **2.6.4** - The OP / ED menu is drawn above the episode cards (it was hidden behind them when it opened downwards), stays open until you close it even when the app redraws the button row underneath (before, it could close by itself and need several clicks), and keeps its scroll position while the song list updates.
 - **2.6.3** - A song listed twice in the same list (OP or ED) now shows once, with its episode ranges joined, and the OP / ED numbers are counted again. Songs are compared by title only, ignoring case, punctuation and anything in brackets such as "(TV Size)". Songs saved earlier are searched again so the clean-up applies.

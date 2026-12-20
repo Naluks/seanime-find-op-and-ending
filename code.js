@@ -51,6 +51,8 @@ function init() {
             persist: saved.persist !== false, // keep hand-made marks for the next episodes of the anime
             keyOp: clean(saved.keyOp) || "o",  // hotkey that marks the opening
             keyEd: clean(saved.keyEd) || "u",  // hotkey that marks the ending
+            cleanStart: saved.cleanStart !== false, // tidy the Songs database (duplicates, empty titles) when the plugin starts
+            dropLone: saved.dropLone === true, // leave out songs only one site lists (when 3 or more sites answered)
             keepAnime: saved.keepAnime !== false, // put the anime name in the YouTube search for a song
             src: Object.assign({ mal: true, jikan: true, animethemes: true, anitousen: true, anison: true }, saved.src || {}), // song sites that are searched
         }
@@ -291,11 +293,39 @@ function init() {
             parse(seg(ei, -1), "ed")
             return out
         }
+        // third reading of the MAL page: the song title / artist spans, each put under the nearest "Opening" or "Ending" heading before it
+        function parseMalSpans(html) {
+            const out = { op: [], ed: [] }
+            const src = clean(html)
+            const marks = []
+            const mre = /(opnening|opening theme|ending theme|class="[^"]*\bending\b)/gi
+            let mm
+            while ((mm = mre.exec(src)) !== null) marks.push({ at: mm.index, kind: /ending/i.test(mm[1]) ? "ed" : "op" })
+            const re = /theme-song-title[^>]*>([\s\S]*?)<\/span>(?:\s*<span[^>]*theme-song-artist[^>]*>([\s\S]*?)<\/span>)?/gi
+            let m
+            while ((m = re.exec(src)) !== null) {
+                let kind = ""
+                marks.forEach((k) => { if (k.at < m.index) kind = k.kind })
+                if (!kind) continue
+                const title = decode(m[1].replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim().replace(/^"|"$/g, "")
+                const artist = decode(clean(m[2]).replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim().replace(/^by\s+/i, "")
+                if (title) out[kind].push({ label: (kind === "op" ? "OP " : "ED ") + (out[kind].length + 1), title: title, artist: artist, ranges: [] })
+            }
+            return out
+        }
         async function fromMalPage(malId) {
             const html = await getText("https://myanimelist.net/anime/" + malId, "MyAnimeList")
-            const got = parseMalPage(html)
-            const text = parseMalText(html)
-            return text.op.length + text.ed.length > got.op.length + got.ed.length ? text : got
+            const a = parseMalPage(html), b = parseMalText(html), c = parseMalSpans(html)
+            let best = a
+            ;[b, c].forEach((x) => { if (songCount(x) > songCount(best)) best = x })
+            // what each reading found, kept so a wrong list can be looked into (shown in the tray)
+            try {
+                const plain = decode(clean(html).replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ")
+                const at = plain.search(/Opening Theme/i)
+                writeStore("maldebug", { id: malId, at: Date.now(), page: html.length, found: [songCount(a), songCount(b), songCount(c)], near: at < 0 ? "no 'Opening Theme' text on the page" : plain.slice(at, at + 420) })
+            }
+            catch (e) {}
+            return best
         }
         // the first source that answers with songs wins; if none does, the problems of all of them are reported
         function firstUseful(tasks) {
@@ -545,19 +575,33 @@ function init() {
             if (!active.length) throw new Error("every song site is switched off in the tray")
             const got = await collectAll(active.map((x) => x.run()), 7000, active.map((x) => x.name))
             const bySite = {}
-            let win = -1
             got.out.forEach((x, i) => {
                 if (!x || !songCount(x)) return
                 bySite[active[i].key] = { op: dedupeSongs(x.op, "OP ", active[i].name), ed: dedupeSongs(x.ed, "ED ", active[i].name) }
-                if (win < 0 || songCount(x) > songCount(got.out[win])) win = i
             })
+            // optional: when 3 or more sites answered, a song that only one of them lists is left out
+            const have = Object.keys(bySite)
+            if (settings.dropLone && have.length >= 3) {
+                const count = {}
+                have.forEach((k) => {
+                    const seenHere = {}
+                    ;[].concat(bySite[k].op, bySite[k].ed).forEach((t) => { const key = songKey(t); if (!seenHere[key]) { seenHere[key] = 1; count[key] = (count[key] || 0) + 1 } })
+                })
+                have.forEach((k) => {
+                    const op = bySite[k].op.filter((t) => count[songKey(t)] >= 2)
+                    const ed = bySite[k].ed.filter((t) => count[songKey(t)] >= 2)
+                    if (op.length + ed.length) bySite[k] = { op: dedupeSongs(op, "OP ", SITE_LABEL[k]), ed: dedupeSongs(ed, "ED ", SITE_LABEL[k]) }
+                })
+            }
+            let winKey = ""
+            active.forEach((x) => { const b = bySite[x.key]; if (b && (!winKey || songCount(b) > songCount(bySite[winKey]))) winKey = x.key })
             const report = got.report.concat(all.filter((x) => !settings.src[x.key]).map((x) => ({ name: x.name, state: "off" })))
-            if (win < 0) {
+            if (!winKey) {
                 const empty = got.out.filter((x) => x)[0]
                 if (empty) return { op: [], ed: [], report: report }
                 throw new Error(got.notes.filter((x) => x).join(" | ") || "no answer")
             }
-            const best = bySite[active[win].key]
+            const best = bySite[winKey]
             const result = { op: best.op, ed: best.ed, bySite: bySite, full: true, report: report }
             themeCache[malId] = result
             writeStore("themes6-" + malId, { at: Date.now(), data: result })
@@ -569,7 +613,7 @@ function init() {
             return k || ("#" + clean(t.label))
         }
         // the same song listed twice (a site repeating it, or one song used for several stretches of episodes) shows once; labels are numbered again
-        function dedupeSongs(list, prefix, src) {
+        function dedupeSongs(list, prefix, src, keepLabels) {
             const out = []
             const seenAt = {}
             for (let i = 0; i < list.length; i++) {
@@ -586,7 +630,7 @@ function init() {
                     out.push(Object.assign({}, t))
                 }
             }
-            out.forEach((t, i) => { t.label = prefix + (i + 1); if (src) t.src = src })
+            out.forEach((t, i) => { if (!keepLabels) t.label = prefix + (i + 1); if (src) t.src = src })
             return out
         }
         // Plain promise chains around themes() (no try / catch inside async code): kept simple on purpose.
@@ -600,7 +644,9 @@ function init() {
             let hidden = 0
             const keep = (l) => l.filter((t) => { if (hide[songKey(t)]) { hidden++; return false } return true })
             const sites = d.bySite ? SITE_ORDER.filter((k) => d.bySite[k]) : []
-            return { op: keep(base.op), ed: keep(base.ed), hidden: hidden, pick: base === d ? "" : pv.pick, sites: sites }
+            // what is left is numbered again from 1 (OP 1, OP 2, ... ED 1, ED 2, ...)
+            const number = (l, prefix) => keep(l).map((t, i) => Object.assign({}, t, { label: prefix + (i + 1) }))
+            return { op: number(base.op, "OP "), ed: number(base.ed, "ED "), hidden: hidden, pick: base === d ? "" : pv.pick, sites: sites }
         }
         const songCount = (d) => (d ? d.op.length + d.ed.length : 0)
         const timeoutAfter = (ms) => new Promise((resolve) => ctx.setTimeout(() => resolve(null), ms))
@@ -798,6 +844,23 @@ function init() {
         const dbState = ctx.state(0)
         const dbRead = () => { const d = readStore("db", null); return d && d.anime ? d : { anime: {} } }
         const dbWrite = (d) => { writeStore("db", d); dbState.set(dbState.get() + 1) }
+        // tidies what is already saved: the same song twice becomes one, songs without a title go; labels are kept as they are
+        function cleanDatabase() {
+            const d = dbRead()
+            let changed = 0
+            Object.keys(d.anime).forEach((id) => {
+                const th = d.anime[id].themes
+                if (!th) return
+                ;[["op", "OP "], ["ed", "ED "]].forEach((p) => {
+                    const before = th[p[0]] || []
+                    const after = dedupeSongs(before.filter((t) => clean(t.title).trim()), p[1], "", true)
+                    if (after.length !== before.length) changed += before.length - after.length
+                    th[p[0]] = after
+                })
+            })
+            if (changed) dbWrite(d)
+            return changed
+        }
         const contributor = () => {
             if (settings.name) return settings.name
             try { const n = clean($database.anilist.getUsername()); if (n) return n } catch (e) {}
@@ -1624,6 +1687,21 @@ function init() {
             settings.src.anison = !!(event && event.value !== undefined ? event.value : srcRef_anison.current)
             saveSettings()
         })
+        const cleanRef = ctx.fieldRef(settings.cleanStart)
+        ctx.registerEventHandler("fop-clean", (event) => {
+            settings.cleanStart = !!(event && event.value !== undefined ? event.value : cleanRef.current)
+            saveSettings()
+        })
+        const loneRef = ctx.fieldRef(settings.dropLone)
+        ctx.registerEventHandler("fop-lone", (event) => {
+            settings.dropLone = !!(event && event.value !== undefined ? event.value : loneRef.current)
+            saveSettings()
+        })
+        ctx.registerEventHandler("fop-cleannow", () => {
+            let n = 0
+            try { n = cleanDatabase() } catch (e) {}
+            shareMsg(n ? "Cleaned up the database: " + n + " repeated or untitled songs removed." : "Nothing to clean up: no repeated or untitled songs in the database.")
+        })
         ctx.registerEventHandler("fop-refetch", () => {
             const id = currentId()
             const s = states[id]
@@ -1646,6 +1724,8 @@ function init() {
                 else if (s.status === "loading") items.push(tray.text("Loading...", { style: { opacity: "0.6" } }))
                 else if (s.data) {
                     if (s.data.report) items.push(tray.text("Sites: " + reportText(s.data.report), { style: { fontSize: "0.75rem", opacity: "0.7" } }))
+                    const md = readStore("maldebug", null)
+                    if (md && md.found) items.push(tray.text("MyAnimeList page " + md.id + ": " + md.page + " characters, readings found " + md.found.join(" / ") + " songs. Text there: " + clean(md.near).slice(0, 420), { style: { fontSize: "0.7rem", opacity: "0.6" } }))
                     const tv = shown(c.id || currentId(), s)
                     ;[].concat(tv.op, tv.ed).forEach((t) => {
                         items.push(tray.flex([
@@ -1664,6 +1744,9 @@ function init() {
             items.push(tray.switch("anitousen", { fieldRef: srcRef_anitousen, onChange: "fop-src-anitousen", side: "right" }))
             items.push(tray.switch("anison.online", { fieldRef: srcRef_anison, onChange: "fop-src-anison", side: "right" }))
             items.push(tray.button("Search this anime's songs again", { onClick: "fop-refetch", size: "sm" }))
+            items.push(tray.switch("Tidy the Songs database when the plugin starts (merge repeated songs, drop songs without a title)", { fieldRef: cleanRef, onChange: "fop-clean", side: "right" }))
+            items.push(tray.switch("Leave out songs that only one site lists (when 3 or more sites answered; real songs only one site knows are lost too)", { fieldRef: loneRef, onChange: "fop-lone", side: "right" }))
+            items.push(tray.button("Tidy the Songs database now", { onClick: "fop-cleannow", size: "sm" }))
             items.push(tray.switch("Show the OP / ED button on anime pages", { fieldRef: buttonRef, onChange: "fop-button", side: "right" }))
             items.push(tray.switch("Fill in missing skip times from AniSkip", { fieldRef: skipRef, onChange: "fop-skip", side: "right" }))
             items.push(tray.switch("Keep the anime name in a song's YouTube search", { fieldRef: keepRef, onChange: "fop-keep", side: "right" }))
@@ -1820,7 +1903,13 @@ function init() {
                 const idx = new Map()
                 c.rows.forEach((r, i) => idx.set(r, i))
                 const a = await sendBatches("skip_times", c.rows, "anilist_id,episode,kind,by_name", (r) => { const m = sigOf[idx.get(r)]; if (m) sent[m[0]] = m[1] })
-                const b = await sendBatches("songs", c.songs, "anilist_id", (r) => { sent["songs:" + r.anilist_id] = 1 })
+                // song lists go to song_lists (one list per contributor, so the majority can decide); the old songs table is used when song_lists has not been created yet
+                let songTable = "song_lists", songConflict = "anilist_id,by_name"
+                if (c.songs.length) {
+                    const hasLists = await sbGet("song_lists?select=anilist_id&limit=1", "Community songs").then(() => true, (e) => !/HTTP 404/.test(clean(e && e.message)))
+                    if (!hasLists) { songTable = "songs"; songConflict = "anilist_id" }
+                }
+                const b = await sendBatches(songTable, c.songs, songConflict, (r) => { sent["songs:" + r.anilist_id] = 1 })
                 writeStore("sent", sent)
                 share.lastSend = Date.now()
                 shareMsg("Sent " + a.ok + " skip times and " + b.ok + " song lists" + (a.bad + b.bad ? " (" + (a.bad + b.bad) + " refused by the database and skipped)" : "") + ".")
@@ -1889,19 +1978,65 @@ function init() {
             }
             catch (err) { return null }
         }
-        // the songs of one anime that somebody else shared (one small request, used only when every other source found nothing)
-        function sharedSongs(anilistId) {
-            return sbGet("songs?select=themes&anilist_id=eq." + Number(anilistId) + "&limit=1", "Community songs").then((rows) => {
+        // the songs of one anime that somebody else shared (used only when every other source found nothing).
+        // Several people can share a list for the same anime: a song is kept when most of the lists have it, and a song reported
+        // as wrong by 3 different people on the website is left out.
+        function legacySharedSongs(id) {
+            return sbGet("songs?select=themes&anilist_id=eq." + id + "&limit=1", "Community songs").then((rows) => {
                 const t = rows && rows[0] && rows[0].themes
                 if (t && ((t.op && t.op.length) || (t.ed && t.ed.length))) return { op: t.op || [], ed: t.ed || [] }
                 return null
             })
+        }
+        function consensusSongs(rows, reports) {
+            const who = {}
+            ;(reports || []).forEach((r) => { const k = clean(r.song_key); who[k] = who[k] || {}; who[k][clean(r.reporter)] = 1 })
+            const bad = {}
+            Object.keys(who).forEach((k) => { if (Object.keys(who[k]).length >= 3) bad[k] = 1 })
+            const need = Math.floor(rows.length / 2) + 1
+            const out = { op: [], ed: [] }
+            ;["op", "ed"].forEach((kind) => {
+                const votes = {}, first = {}, order = []
+                rows.forEach((r) => {
+                    const list = r.themes && r.themes[kind]
+                    if (!Array.isArray(list)) return
+                    const seen = {}
+                    list.forEach((t) => {
+                        const key = songKey(t)
+                        if (seen[key]) return
+                        seen[key] = 1
+                        votes[key] = (votes[key] || 0) + 1
+                        if (!first[key]) { first[key] = t; order.push(key) }
+                    })
+                })
+                order.forEach((key) => { if (votes[key] >= need && !bad[key]) out[kind].push(Object.assign({}, first[key])) })
+            })
+            if (out.op.length || out.ed.length) return out
+            // no song has a majority: the fullest single list, without the reported songs
+            let best = null
+            rows.forEach((r) => {
+                const t = r.themes || {}
+                const op = (t.op || []).filter((x) => !bad[songKey(x)]), ed = (t.ed || []).filter((x) => !bad[songKey(x)])
+                if (!best || op.length + ed.length > best.op.length + best.ed.length) best = { op: op, ed: ed }
+            })
+            return best && (best.op.length || best.ed.length) ? best : null
+        }
+        function sharedSongs(anilistId) {
+            const id = Number(anilistId)
+            return sbGet("song_lists?select=themes,by_name&anilist_id=eq." + id + "&limit=50", "Community songs").then(
+                (rows) => {
+                    if (!rows || !rows.length) return legacySharedSongs(id)
+                    return sbGet("song_reports?select=song_key,reporter&anilist_id=eq." + id + "&limit=1000", "Song reports").then((rep) => consensusSongs(rows, rep), () => consensusSongs(rows, []))
+                },
+                () => legacySharedSongs(id)
+            )
         }
         async function startupShare() {
             if (share.pullStart) await pullNow()
             if (share.onStart) await sendNow()
         }
         ctx.setTimeout(() => { startupShare().catch(() => {}) }, 20000)
+        ctx.setTimeout(() => { if (settings.cleanStart) { try { cleanDatabase() } catch (e) {} } }, 8000)
         ctx.setInterval(() => { if (share.daily && Date.now() - share.lastSend > 24 * 3600 * 1000) sendNow().catch(() => {}) }, 30 * 60 * 1000)
 
         // ------------------------------------------------------------ the "Songs database" page
@@ -1942,13 +2077,13 @@ function init() {
                 + "var q=document.getElementById('q').value.toLowerCase();var h='';"
                 + "D.forEach(function(a){var hay=(a.title+' '+a.themes.map(function(t){return t.title+' '+t.artist}).join(' ')).toLowerCase();if(q&&hay.indexOf(q)<0)return;"
                 + "h+='<details data-id=\"'+a.id+'\"'+(open[a.id]?' open':'')+'><summary>'+esc(a.title)+' <small>'+a.themes.length+' songs, '+a.eps.length+' episodes</small></summary>';"
-                + "if(a.themes.length){h+='<h3>Songs</h3>';a.themes.forEach(function(t){h+='<div class=\"row\"><span class=\"tag\">'+esc(t.label)+'</span><span>'+esc(t.title)+(t.artist?' <span class=\"dim\">- '+esc(t.artist)+'</span>':'')+'</span>'+'<a href=\"#\" data-yt=\"'+esc(t.link||(\'https://www.youtube.com/results?search_query=\'+encodeURIComponent((S&&S.keepAnime===false?\'\':(a.short||a.title)+\' \')+t.title+(t.artist?\' - \'+t.artist:\'\'))))+'\">'+(t.link?'YouTube video':'Search on YouTube')+'</a>'+'</div>';});}"
+                + "if(a.themes.length){h+='<h3>Songs</h3>';a.themes.forEach(function(t){h+='<div class=\"row\"><span class=\"tag\">'+esc(t.label)+'</span><span>'+esc(t.title)+(t.artist?' <span class=\"dim\">- '+esc(t.artist)+'</span>':'')+'</span>'+'<a href=\"#\" data-yt=\"'+esc(t.link||(\'https://www.youtube.com/results?search_query=\'+encodeURIComponent((S&&S.keepAnime===false?\'\':(a.short||a.title)+\' \')+t.title+(t.artist?\' - \'+t.artist:\'\'))))+'\">'+(t.link?'YouTube video':'Search on YouTube')+'</a>'+'<a href=\"#\" class=\"dim\" data-rmsong=\"'+a.id+'|'+esc(t.key)+'\" title=\"Remove this song from the database\">Remove</a>'+'</div>';});}"
                 + "if(a.eps.length){h+='<details class=\"eps\" data-eps=\"'+a.id+'\"'+(openEps[a.id]?' open':'')+'><summary class=\"s2\">Skip times per episode <small>('+a.eps.length+')</small></summary>';a.eps.forEach(function(e){var p=[];if(e.op)p.push('OP '+mm(e.op.startTime)+' - '+mm(e.op.endTime));if(e.ed)p.push('ED '+mm(e.ed.startTime)+' - '+mm(e.ed.endTime));"
                 + "var src=(e.op||e.ed);h+='<div class=\"row\"><span class=\"tag\">Ep '+esc(e.n)+'</span><span>'+p.join('  |  ')+'</span><span class=\"dim\">'+esc(src.source)+' - contributed by '+esc(src.by)+' - '+when(src.at)+'</span></div>';});h+='</details>';}"
                 + "h+='<button data-rm=\"'+a.id+'\">Remove from database</button></details>';});"
                 + "o.innerHTML=h||'<div class=\"dim\">No match.</div>';}"
                 + "document.getElementById('out').addEventListener('toggle',function(e){var d=e.target;if(d.dataset&&d.dataset.id)open[d.dataset.id]=d.open;if(d.dataset&&d.dataset.eps)openEps[d.dataset.eps]=d.open;},true);"
-                + "document.getElementById('out').addEventListener('click',function(e){var y=e.target.closest('[data-yt]');if(y){e.preventDefault();window.webview.send('sdb:open',{url:y.getAttribute('data-yt')});return;}var b=e.target.closest('[data-rm]');if(b){if(b.dataset.sure==='1'){window.webview.send('sdb:remove',{id:Number(b.dataset.rm)});}else{b.dataset.sure='1';b.textContent='Click again to remove';}}});"
+                + "document.getElementById('out').addEventListener('click',function(e){var y=e.target.closest('[data-yt]');if(y){e.preventDefault();window.webview.send('sdb:open',{url:y.getAttribute('data-yt')});return;}var r=e.target.closest('[data-rmsong]');if(r){e.preventDefault();if(r.dataset.sure==='1'){window.webview.send('sdb:rmsong',{v:r.getAttribute('data-rmsong')});}else{r.dataset.sure='1';r.textContent='Click again to remove';}return;}var b=e.target.closest('[data-rm]');if(b){if(b.dataset.sure==='1'){window.webview.send('sdb:remove',{id:Number(b.dataset.rm)});}else{b.dataset.sure='1';b.textContent='Click again to remove';}}});"
                 + "document.getElementById('q').addEventListener('input',draw);"
                 + "window.webview.on('sdb:data',function(d){D=d.list;S=d.share;draw();drawShare();});window.webview.send('sdb:ready',{});"
                 + "</script></body></html>"
@@ -1961,7 +2096,7 @@ function init() {
             const list = Object.keys(d.anime).map((id) => {
                 const a = d.anime[id]
                 const eps = Object.keys(a.episodes).map((n) => ({ n: Number(n), op: a.episodes[n].op || null, ed: a.episodes[n].ed || null })).sort((x, y) => x.n - y.n)
-                return { id: Number(id), title: a.title, short: a.short || a.title, themes: [].concat(a.themes.op || [], a.themes.ed || []), eps: eps, updated: a.updated || 0 }
+                return { id: Number(id), title: a.title, short: a.short || a.title, themes: [].concat(a.themes.op || [], a.themes.ed || []).map((t) => Object.assign({}, t, { key: songKey(t) })), eps: eps, updated: a.updated || 0 }
             }).sort((x, y) => String(x.title).localeCompare(String(y.title)))
             pageState.set({ list: list, share: { onEpisode: share.onEpisode, onAnime: share.onAnime, onStart: share.onStart, daily: share.daily, useShared: share.useShared, pullStart: share.pullStart, keepAnime: settings.keepAnime, msg: share.msg, busy: sharing } })
         }
@@ -1981,6 +2116,23 @@ function init() {
         })
         wv.channel.on("sdb:send", () => { sendNow().catch(() => {}) })
         wv.channel.on("sdb:pull", () => { pullNow().catch(() => {}) })
+        wv.channel.on("sdb:rmsong", (p) => {
+            const v = clean(p && p.v)
+            const cut = v.indexOf("|")
+            const id = Number(v.slice(0, cut))
+            const key = v.slice(cut + 1)
+            if (cut < 0 || !id || !key) return
+            const d = dbRead()
+            const a = d.anime[String(id)]
+            if (!a || !a.themes) return
+            ;["op", "ed"].forEach((k) => { a.themes[k] = (a.themes[k] || []).filter((t) => songKey(t) !== key) })
+            dbWrite(d)
+            const pv = viewPrefs[id] = viewPrefs[id] || { hide: [], pick: "" }
+            pv.hide = pv.hide || []
+            if (pv.hide.indexOf(key) < 0) pv.hide.push(key)
+            saveView()
+            if (states[id]) { bump(); scheduleBar(0, true) }
+        })
         wv.channel.on("sdb:remove", (p) => {
             const d = dbRead()
             delete d.anime[String(p && p.id)]
