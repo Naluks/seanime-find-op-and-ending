@@ -1174,7 +1174,7 @@ function init() {
 
         // ------------------------------------------------------------ the page script (clicks are handled in the page, instantly)
         function fopClient() {
-            var VERSION = "4"
+            var VERSION = "5"
             if (window.__fopClient === VERSION) return
             if (typeof window.__fopDispose === "function") { try { window.__fopDispose() } catch (e) {} }
             window.__fopClient = VERSION
@@ -1188,9 +1188,21 @@ function init() {
                 b.setAttribute("data-seq", String(Date.now()) + "-" + counter)
                 b.click()
             }
-            // keep the whole menu on screen: open it on the side with more room and scroll inside it when the list is long
+            // the menu stays open until you close it, even when the app redraws the button row under it
+            var wantOpen = false
+            var savedScroll = 0
+            var lastMenu = null
+            var raised = []
+            function unraise() {
+                raised.forEach(function (r) { r.el.style.zIndex = r.z; r.el.style.position = r.pos })
+                raised = []
+            }
             function placeMenus() {
-                Array.prototype.forEach.call(document.querySelectorAll("[data-fop-bar][data-open]"), function (bar) {
+                var bars = document.querySelectorAll("[data-fop-bar]")
+                if (wantOpen) Array.prototype.forEach.call(bars, function (bar) { if (!bar.hasAttribute("data-open")) bar.setAttribute("data-open", "") })
+                var open = document.querySelectorAll("[data-fop-bar][data-open]")
+                if (!open.length) { unraise(); lastMenu = null; return }
+                Array.prototype.forEach.call(open, function (bar) {
                     var m = bar.querySelector(".fop-menu")
                     if (!m) return
                     var r = bar.getBoundingClientRect()
@@ -1203,10 +1215,27 @@ function init() {
                     m.style.overflowY = "auto"
                     if (up) { m.style.top = "auto"; m.style.bottom = "2.9rem" }
                     else { m.style.bottom = "auto"; m.style.top = "2.9rem" }
+                    if (m !== lastMenu) { lastMenu = m; m.scrollTop = savedScroll }
+                    // lift the button's surroundings above the page below it so the menu is never drawn under episode cards
+                    if (!raised.length) {
+                        var el = bar.parentElement
+                        for (var i = 0; i < 4 && el && el !== document.body; i++) {
+                            raised.push({ el: el, z: el.style.zIndex, pos: el.style.position })
+                            el.style.zIndex = "60"
+                            if (getComputedStyle(el).position === "static") el.style.position = "relative"
+                            el = el.parentElement
+                        }
+                    }
                 })
             }
+            document.addEventListener("scroll", function (e) {
+                var t = e.target
+                if (t && t.classList && t.classList.contains("fop-menu")) savedScroll = t.scrollTop
+            }, true)
             function closeMenus() {
+                wantOpen = false
                 Array.prototype.forEach.call(document.querySelectorAll("[data-fop-bar][data-open]"), function (e) { e.removeAttribute("data-open") })
+                unraise()
             }
             function onClick(e) {
                 var t = e.target && e.target.closest ? e.target.closest("[data-fop-act]") : null
@@ -1220,7 +1249,7 @@ function init() {
                 var arg = t.getAttribute("data-fop-arg") || ""
                 if (act === "menu") {
                     var bar = t.closest("[data-fop-bar]")
-                    if (bar) { if (bar.hasAttribute("data-open")) bar.removeAttribute("data-open"); else { bar.setAttribute("data-open", ""); placeMenus() } }
+                    if (bar) { if (bar.hasAttribute("data-open")) closeMenus(); else { wantOpen = true; bar.setAttribute("data-open", ""); placeMenus() } }
                     return
                 }
                 if (act === "yt") { window.open(arg, "_blank", "noopener"); return }
@@ -1423,8 +1452,9 @@ function init() {
             var fmDrawTimer = setInterval(function () { fmRead(); var p = document.querySelector("[data-fop-panel]"); if (p) fmDraw(p, false) }, 500)
             var fmReadTimer = setInterval(fmRead, 700)
 
-            var pollTimer = setInterval(function () { poll(); pollOpen(); placeMenus() }, 300)
-            window.__fopDispose = function () { clearInterval(fmTabTimer); clearInterval(fmDrawTimer); clearInterval(fmReadTimer); document.removeEventListener("keydown", fmKey, true); PTR.forEach(function (n) { document.removeEventListener(n, fmPointer, true) }); fmStyle.remove(); setArmed(""); Array.prototype.forEach.call(document.querySelectorAll("[data-fop-tab],[data-fop-panel]"), function (x) { x.remove() }); clearInterval(pollTimer); document.removeEventListener("click", onClick, true); window.__fopClient = null }
+            var pollTimer = setInterval(function () { poll(); pollOpen() }, 300)
+            var openTimer = setInterval(placeMenus, 120)
+            window.__fopDispose = function () { clearInterval(fmTabTimer); clearInterval(fmDrawTimer); clearInterval(fmReadTimer); document.removeEventListener("keydown", fmKey, true); PTR.forEach(function (n) { document.removeEventListener(n, fmPointer, true) }); fmStyle.remove(); setArmed(""); Array.prototype.forEach.call(document.querySelectorAll("[data-fop-tab],[data-fop-panel]"), function (x) { x.remove() }); clearInterval(pollTimer); clearInterval(openTimer); unraise(); document.removeEventListener("click", onClick, true); window.__fopClient = null }
         }
 
         let setupRunning = false
