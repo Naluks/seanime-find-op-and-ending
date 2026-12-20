@@ -19,7 +19,7 @@ Find OP and END adds an **OP / ED** button to every anime page with the songs of
 ### On the anime page
 - An **OP / ED** button, in the same style as Sequel Alert's, opens a menu of every opening and ending, always labelled OP 1, OP 2, ED 1, ED 2... Each row shows the song, the artist, the episodes it is used in and a link that opens a video of the song (the AnimeThemes video, or the first YouTube / Piped result that looks like the song; full episodes are skipped). When no video is found the link searches YouTube and the menu says why.
 
-- Each song shows which site it came from, and has a small **Hide** button: a hidden song stays hidden for that anime (a "Show the hidden songs" row at the bottom brings them back). When two or more sites gave songs, a "Songs from" row at the bottom switches between the fullest list (automatic) and one single site, remembered per anime. Hidden songs and the site choice also decide what goes into the Songs database and what is shared.
+- Songs come from AnisongDB, MyAnimeList, Jikan, AnimeThemes, anitousen and anison.online (each can be switched off in the tray); the fullest list wins. Each song shows which site it came from, and has a small **Hide** button: a hidden song stays hidden for that anime (a "Show the hidden songs" row at the bottom brings them back). When two or more sites gave songs, a "Songs from" row at the bottom switches between the fullest list (automatic) and one single site, remembered per anime. Hidden songs and the site choice also decide what goes into the Songs database and what is shared.
 - The menu is drawn on top of the page, fully opaque, and scrolls when the list is long. It only closes when you click outside it or press the button again.
 
 ### While you watch
@@ -81,7 +81,7 @@ Open **Songs database** in the sidebar and expand **Community sharing**. Everyth
 | `storage` | Remembers song lists for a week, your settings and the Songs database. |
 | `anilist` | Reads the MyAnimeList id of the anime you are on. |
 | `database` | Reads your AniList username for "contributed by". |
-| Network | `api.aniskip.com`, `api.jikan.moe`, `api.animethemes.moe`, `myanimelist.net`, `anitousen.com`, `anison.online` (songs and skip times), `www.youtube.com`, `pipedapi.kavin.rocks`, `api.piped.private.coffee` (song videos), `raw.githubusercontent.com` (Open Anime Timestamps file), `ycqkuszusmaivnjydocw.supabase.co` (the community database, only used with the sharing options). Nothing else. |
+| Network | `api.aniskip.com`, `api.jikan.moe`, `api.animethemes.moe`, `myanimelist.net`, `anitousen.com`, `anison.online`, `anisongdb.com` (songs and skip times), `www.youtube.com`, `pipedapi.kavin.rocks`, `api.piped.private.coffee` (song videos), `raw.githubusercontent.com` (Open Anime Timestamps file), `ycqkuszusmaivnjydocw.supabase.co` (the community database, only used with the sharing options). Nothing else. |
 | `dom-script-manipulation` (unsafe flag) | Runs a small script on the page so the button and its menu react on the first click. |
 
 ## How to use it
@@ -97,6 +97,7 @@ Open **Songs database** in the sidebar and expand **Community sharing**. Everyth
 - Torrent chapters cannot be copied between sources: Seanime gives plugins no access to them.
 
 ## Changelog
+- **2.9.0** - New song source AnisongDB (anisongdb.com), asked first, with its own switch in the tray. It finds the anime by name but picks the right one by its AniList / MAL id, and its songs come numbered (Opening 1, Ending 2...); inserts and dubbed repeats are left out. Song sites now get 9 seconds to answer.
 - **2.8.0** - Remove link on every song of the Songs database page; two clean-up switches in the tray (tidy the database on start, leave out songs only one site lists) and a "tidy now" button; several people's song lists are compared and the majority wins, and the website has a Report wrong button (run `supabase-setup.sql` once); hiding a song numbers the rest again from 1; a third way of reading the MyAnimeList page and a note in the tray of what each way found.
 - **2.7.0** - Hide button on each song and a "Songs from" choice per anime (fullest list or one site), each song says which site it came from. The per-site report moved from the menu to the tray. Menu fixes: it was closing by itself because the plugin's own background messages counted as clicks outside the menu (this was the real cause); it is now drawn on the page, fully opaque, above everything, and the app redrawing the button row can no longer close it.
 - **2.6.4** - The OP / ED menu is drawn above the episode cards (it was hidden behind them when it opened downwards), stays open until you close it even when the app redraws the button row underneath (before, it could close by itself and need several clicks), and keeps its scroll position while the song list updates.

@@ -54,14 +54,14 @@ function init() {
             cleanStart: saved.cleanStart !== false, // tidy the Songs database (duplicates, empty titles) when the plugin starts
             dropLone: saved.dropLone === true, // leave out songs only one site lists (when 3 or more sites answered)
             keepAnime: saved.keepAnime !== false, // put the anime name in the YouTube search for a song
-            src: Object.assign({ mal: true, jikan: true, animethemes: true, anitousen: true, anison: true }, saved.src || {}), // song sites that are searched
+            src: Object.assign({ anisongdb: true, mal: true, jikan: true, animethemes: true, anitousen: true, anison: true }, saved.src || {}), // song sites that are searched
         }
         const saveSettings = () => writeStore("settings", settings)
         // per anime: songs you hid, and which single site's list to use ("" = the fullest list)
         const viewPrefs = readStore("viewprefs", null) || {}
         const saveView = () => writeStore("viewprefs", viewPrefs)
-        const SITE_ORDER = ["mal", "jikan", "animethemes", "anitousen", "anison"]
-        const SITE_LABEL = { mal: "MyAnimeList", jikan: "Jikan", animethemes: "AnimeThemes", anitousen: "anitousen", anison: "anison.online" }
+        const SITE_ORDER = ["anisongdb", "mal", "jikan", "animethemes", "anitousen", "anison"]
+        const SITE_LABEL = { anisongdb: "AnisongDB", mal: "MyAnimeList", jikan: "Jikan", animethemes: "AnimeThemes", anitousen: "anitousen", anison: "anison.online" }
         function reportText(report) {
             let text = ""
             for (let i = 0; i < report.length; i++) text += (i ? " · " : "") + report[i].name + " " + report[i].state
@@ -422,6 +422,54 @@ function init() {
             }
             return out
         }
+        // anisongdb.com: one POST finds songs by anime name; every row says which AniList and MAL id it belongs to, so the right anime is picked by id.
+        // The request is the same one the website sends. Song types look like "Opening 1" / "Ending 2" / "Insert Song" (inserts are left out).
+        function postJson(url, body, what) {
+            const one = (plain) => timed(ctx.fetch(url, { method: "POST", noCloudflareBypass: plain, timeout: 15, headers: { "Content-Type": "application/json", "Accept": "application/json" }, body: JSON.stringify(body) }), 17000, what).then((res) => {
+                if (!res.ok) throw new Error(what + " HTTP " + res.status)
+                return res.json()
+            })
+            return firstOk([one(true), one(false)])
+        }
+        function anisongdbQueries(names) {
+            const out = []
+            ;(names || []).forEach((n) => {
+                const base = clean(n)
+                const cut = base.replace(/\b(\d+(st|nd|rd|th)\s+season|season\s*\d+|the\s+final\s+season|final\s+season|part\s*\d+(\s*(&|and|-)\s*\d+)?|cour\s*\d+|\d+(st|nd|rd|th)\s+cour)\b/gi, " ").replace(/\s+/g, " ").trim()
+                ;[cut, base].forEach((x) => { if (x && x.length > 2 && out.indexOf(x) < 0) out.push(x) })
+            })
+            return out
+        }
+        async function fromAnisongDb(names, anilistId, malId) {
+            const tried = []
+            for (const q of anisongdbQueries(names).slice(0, 4)) {
+                tried.push(q)
+                const f = { search: q, partial_match: true }
+                const rows = await postJson("https://anisongdb.com/api/search_request", {
+                    filters: { song_types: ["opening", "ending"] }, and_logic: false, ignore_duplicate: false,
+                    anime_search_filter: f, artist_search_filter: f, composer_search_filter: f, song_name_search_filter: f,
+                }, "AnisongDB")
+                const mine = (Array.isArray(rows) ? rows : []).filter((r) => {
+                    const l = (r && r.linked_ids) || {}
+                    return (anilistId && Number(l.anilist) === Number(anilistId)) || (malId && Number(l.myanimelist) === Number(malId))
+                })
+                if (!mine.length) continue
+                const out = { op: [], ed: [] }
+                const add = (kind, r, n) => out[kind].push({ n: n, title: clean(r.songName).trim(), artist: clean(r.songArtist).trim(), ranges: [] })
+                mine.forEach((r) => {
+                    if (r.isDub) return
+                    const m = clean(r.songType).match(/^(opening|ending)\s*(\d+)?/i)
+                    if (!m || !clean(r.songName).trim()) return
+                    add(m[1].toLowerCase() === "opening" ? "op" : "ed", r, Number(m[2]) || 99)
+                })
+                ;["op", "ed"].forEach((k) => {
+                    out[k].sort((a, b) => a.n - b.n)
+                    out[k] = out[k].map((t, i) => ({ label: (k === "op" ? "OP " : "ED ") + (i + 1), title: t.title, artist: t.artist, ranges: [] }))
+                })
+                return out
+            }
+            throw new Error("AnisongDB has no entry for " + (tried.join(" / ") || "this anime"))
+        }
         async function fromAnison(names) {
             const tried = []
             for (const name of searchNames(names).slice(0, 4)) {
@@ -562,9 +610,10 @@ function init() {
                 themeCache[malId] = saved.data
                 return saved.data
             }
-            // every ticked source is asked at the same time, in this order: MyAnimeList, Jikan, AnimeThemes, anitousen, anison.online.
+            // every ticked source is asked at the same time, in this order: AnisongDB, MyAnimeList, Jikan, AnimeThemes, anitousen, anison.online.
             // The fullest list wins; when two lists are equally full the earlier source in that order wins.
             const all = [
+                { key: "anisongdb", name: "AnisongDB", run: () => fromAnisongDb(names, anilistId, malId) },
                 { key: "mal", name: "MyAnimeList", run: () => fromMalPage(malId) },
                 { key: "jikan", name: "Jikan", run: () => fromJikan(malId) },
                 { key: "animethemes", name: "AnimeThemes", run: () => fromAnimeThemes(malId, anilistId, names) },
@@ -573,7 +622,7 @@ function init() {
             ]
             const active = all.filter((x) => settings.src[x.key])
             if (!active.length) throw new Error("every song site is switched off in the tray")
-            const got = await collectAll(active.map((x) => x.run()), 7000, active.map((x) => x.name))
+            const got = await collectAll(active.map((x) => x.run()), 9000, active.map((x) => x.name))
             const bySite = {}
             got.out.forEach((x, i) => {
                 if (!x || !songCount(x)) return
@@ -1662,6 +1711,11 @@ function init() {
             saveSettings()
             pushPage()
         })
+        const srcRef_anisongdb = ctx.fieldRef(settings.src.anisongdb)
+        ctx.registerEventHandler("fop-src-anisongdb", (event) => {
+            settings.src.anisongdb = !!(event && event.value !== undefined ? event.value : srcRef_anisongdb.current)
+            saveSettings()
+        })
         const srcRef_mal = ctx.fieldRef(settings.src.mal)
         ctx.registerEventHandler("fop-src-mal", (event) => {
             settings.src.mal = !!(event && event.value !== undefined ? event.value : srcRef_mal.current)
@@ -1738,6 +1792,7 @@ function init() {
             else items.push(tray.text("Open an anime page and press the OP / ED button, or play an episode.", { style: { opacity: "0.6" } }))
             items.push(tray.div([], { style: { borderTop: "1px solid rgba(255,255,255,0.1)", marginTop: "0.25rem" } }))
             items.push(tray.text("Search the songs on these sites (turn off the ones that give wrong results):", { style: { fontSize: "0.8rem", opacity: "0.8" } }))
+            items.push(tray.switch("AnisongDB", { fieldRef: srcRef_anisongdb, onChange: "fop-src-anisongdb", side: "right" }))
             items.push(tray.switch("MyAnimeList", { fieldRef: srcRef_mal, onChange: "fop-src-mal", side: "right" }))
             items.push(tray.switch("Jikan", { fieldRef: srcRef_jikan, onChange: "fop-src-jikan", side: "right" }))
             items.push(tray.switch("AnimeThemes", { fieldRef: srcRef_animethemes, onChange: "fop-src-animethemes", side: "right" }))
