@@ -54,6 +54,8 @@ function init() {
             showEd: saved.showEd !== false,
             cleanStart: saved.cleanStart !== false, // tidy the Songs database (duplicates, empty titles) when the plugin starts
             keepAnime: saved.keepAnime !== false, // put the anime name in the YouTube search for a song
+            showEps: saved.showEps === true,      // show which episodes a song plays in
+            hideEdSame: saved.hideEdSame === true, // hide an ending that is the same song as an opening
             src: Object.assign({ anisongdb: true, mal: true }, saved.src || {}), // song sites that are searched
         }
         const saveSettings = () => writeStore("settings", settings)
@@ -262,7 +264,7 @@ function init() {
             catch (e) {}
             // last tidy-up of the words MAL puts around names: leftover "&nbsp" and the page's "Edit" link
             const tidy = (t) => clean(t).replace(/&nbsp;?|\u00a0/gi, " ").replace(/\s+/g, " ").replace(/\s+Edit$/i, "").trim()
-            ;["op", "ed"].forEach((k) => { best[k] = best[k].map((t) => Object.assign({}, t, { title: tidy(t.title), artist: tidy(t.artist) })) })
+            ;["op", "ed"].forEach((k) => { best[k] = best[k].map((t) => cleanSong(Object.assign({}, t, { title: tidy(t.title), artist: tidy(t.artist) }))) })
             return best
         }
         const words = (t) => clean(t).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter((w) => w)
@@ -436,6 +438,17 @@ function init() {
             const k = clean(t.title).toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9\u00c0-\uffff]+/g, "")
             return k || ("#" + clean(t.label))
         }
+        // MyAnimeList puts extra text after the artist ("(eps 4,6,8) More Videos Episode Videos Episode 11 ..."): the artist is kept, the episodes go to ranges
+        function cleanSong(t) {
+            let a = clean(t.artist).replace(/&nbsp;?|\u00a0/gi, " ").replace(/\s+/g, " ").trim()
+            let eps = ""
+            const m = a.match(/\(\s*eps?\b[^)]*\)?/i)
+            if (m) { eps = m[0]; a = a.slice(0, m.index) }
+            a = a.replace(/\s+(more videos|episode videos)\b[\s\S]*$/i, "").replace(/(\s+episode\s+\d+)+\s*$/i, "").replace(/\s+Edit$/i, "").trim()
+            const out = Object.assign({}, t, { artist: a })
+            if ((!out.ranges || !out.ranges.length) && eps) out.ranges = parseRange(eps.replace(/[()]/g, ""))
+            return out
+        }
         // the same song listed twice (a site repeating it, or one song used for several stretches of episodes) shows once; labels are numbered again
         function dedupeSongs(list, prefix, src, keepLabels) {
             const out = []
@@ -462,7 +475,13 @@ function init() {
             const d = s && s.data
             if (!d) return { op: [], ed: [], hidden: 0, pick: "", sites: [] }
             const pv = viewPrefs[id] || {}
-            const base = pv.pick && d.bySite && d.bySite[pv.pick] ? d.bySite[pv.pick] : d
+            const base0 = pv.pick && d.bySite && d.bySite[pv.pick] ? d.bySite[pv.pick] : d
+            const base = { op: base0.op.map(cleanSong), ed: base0.ed.map(cleanSong) }
+            if (settings.hideEdSame) {
+                const ops = {}
+                base.op.forEach((t) => { ops[songKey(t)] = 1 })
+                base.ed = base.ed.filter((t) => { const k = songKey(t); return k.charAt(0) === "#" || !ops[k] })
+            }
             const hide = {}
             ;(pv.hide || []).forEach((k) => { hide[k] = 1 })
             let hidden = 0
@@ -470,7 +489,7 @@ function init() {
             const sites = d.bySite ? SITE_ORDER.filter((k) => d.bySite[k]) : []
             // what is left is numbered again from 1 (OP 1, OP 2, ... ED 1, ED 2, ...)
             const number = (l, prefix) => keep(l).map((t, i) => Object.assign({}, t, { label: prefix + (i + 1) }))
-            return { op: number(base.op, "OP "), ed: number(base.ed, "ED "), hidden: hidden, pick: base === d ? "" : pv.pick, sites: sites }
+            return { op: number(base.op, "OP "), ed: number(base.ed, "ED "), hidden: hidden, pick: base0 === d ? "" : pv.pick, sites: sites }
         }
         const songCount = (d) => (d ? d.op.length + d.ed.length : 0)
         const timeoutAfter = (ms) => new Promise((resolve) => ctx.setTimeout(() => resolve(null), ms))
@@ -493,7 +512,18 @@ function init() {
             if (!share.useShared || !anilistId) return fallback()
             return sharedSongs(anilistId).then((sg) => sg || fallback(), () => fallback())
         }
+        // the community database answers first when it has the songs; the song sites are asked only when it has none
         function themesFull(malId, names, anilistId) {
+            if (share.dbFirst && anilistId) {
+                return sharedSongs(anilistId).then((sg) => sg, () => null).then((sg) => {
+                    if (!sg || !songCount(sg)) return themesFromSites(malId, names, anilistId)
+                    const db = { op: dedupeSongs(sg.op, "OP ", "Community database"), ed: dedupeSongs(sg.ed, "ED ", "Community database") }
+                    return { op: db.op, ed: db.ed, bySite: { db: db }, full: true, fromDb: true, report: [{ name: "Community database", state: songCount(db) + " songs" }] }
+                })
+            }
+            return themesFromSites(malId, names, anilistId)
+        }
+        function themesFromSites(malId, names, anilistId) {
             return themes(malId, names, anilistId).then(
                 (data) => (songCount(data) ? data : sharedOr(anilistId, () => data)),
                 (err) => sharedOr(anilistId, () => Promise.reject(err))
@@ -553,7 +583,8 @@ function init() {
                 const data = await themesFull(s.malId, s.names || [s.title], id)
                 s.data = data
                 s.status = "ready"
-                try { dbSaveThemes({ id: Number(id), idMal: s.malId, title: { userPreferred: s.title }, short: shortName(s.names, s.title) }, shown(Number(id), s)) } catch (e) {}
+                // a list that came from the community database is not saved (and sent) again as your own
+                if (!data.fromDb) { try { dbSaveThemes({ id: Number(id), idMal: s.malId, title: { userPreferred: s.title }, short: shortName(s.names, s.title) }, shown(Number(id), s)) } catch (e) {} }
                 s.error = ""
             }
             catch (e) {
@@ -590,7 +621,7 @@ function init() {
             linkRunning = false
             try {
                 const k = Object.keys(states).find((x) => states[x] === s)
-                if (k) dbSaveThemes({ id: Number(k), idMal: s.malId, title: { userPreferred: s.title } }, shown(Number(k), s))
+                if (k && !(s.data && s.data.fromDb)) dbSaveThemes({ id: Number(k), idMal: s.malId, title: { userPreferred: s.title } }, shown(Number(k), s))
             }
             catch (e) {}
         }
@@ -703,7 +734,7 @@ function init() {
                 if (!th) return
                 ;[["op", "OP "], ["ed", "ED "]].forEach((p) => {
                     const before = th[p[0]] || []
-                    const after = dedupeSongs(before.filter((t) => clean(t.title).trim()), p[1], "", true)
+                    const after = dedupeSongs(before.filter((t) => clean(t.title).trim()).map(cleanSong), p[1], "", true)
                     if (after.length !== before.length) changed += before.length - after.length
                     th[p[0]] = after
                 })
@@ -1047,7 +1078,7 @@ function init() {
             else if (s.data) {
                 const rows = []
                 const one = (t) => {
-                    const sub = [t.artist, (t.ranges && t.ranges.length) ? "eps " + t.ranges.map((r) => r[0] === r[1] ? r[0] : r[0] + "-" + r[1]).join(", ") : "", t.src ? "from " + t.src : ""].filter((x) => x).join(" | ")
+                    const sub = [t.artist, (settings.showEps && t.ranges && t.ranges.length) ? "eps " + t.ranges.map((r) => r[0] === r[1] ? r[0] : r[0] + "-" + r[1]).join(", ") : "", t.src ? "from " + t.src : ""].filter((x) => x).join(" | ")
                     return "<div class=\"fop-row" + (inRanges(t, ep) ? " fop-now" : "") + "\" data-fop-act=\"yt\" data-fop-arg=\"" + esc(t.link || yt(t, shortName(s.names, s.title))) + "\" title=\"" + (t.link ? "Open the video" : "Search it on YouTube") + "\"><div><div class=\"fop-t\">" + esc(t.title || "Unknown title") + "</div>"
                         + (sub ? "<div class=\"fop-s\">" + esc(sub) + "</div>" : "") + "</div><div style=\"display:flex;flex-direction:column;align-items:flex-end;gap:.25rem\"><span class=\"fop-tag" + (t.label.indexOf("ED") === 0 ? " fop-e" : "") + "\">" + esc(t.label) + "</span><span class=\"fop-yt\">" + (t.link ? "Video" : "Search") + "</span><span class=\"fop-hide\" data-fop-act=\"hide\" data-fop-arg=\"" + id + "|" + esc(songKey(t)) + "\" title=\"Hide this song for this anime\">Hide</span></div></div>"
                 }
@@ -1521,6 +1552,18 @@ function init() {
             saveSettings()
             pushPage()
         })
+        const epsRef = ctx.fieldRef(settings.showEps)
+        ctx.registerEventHandler("fop-eps", (event) => {
+            settings.showEps = !!(event && event.value !== undefined ? event.value : epsRef.current)
+            saveSettings()
+            scheduleBar(0, true)
+        })
+        const edSameRef = ctx.fieldRef(settings.hideEdSame)
+        ctx.registerEventHandler("fop-edsame", (event) => {
+            settings.hideEdSame = !!(event && event.value !== undefined ? event.value : edSameRef.current)
+            saveSettings()
+            scheduleBar(0, true)
+        })
         const srcRef_anisongdb = ctx.fieldRef(settings.src.anisongdb)
         ctx.registerEventHandler("fop-src-anisongdb", (event) => {
             settings.src.anisongdb = !!(event && event.value !== undefined ? event.value : srcRef_anisongdb.current)
@@ -1628,6 +1671,8 @@ function init() {
             ], { style: { marginLeft: "1rem", paddingLeft: "0.75rem", borderLeft: "2px solid rgba(255,255,255,0.15)", display: "flex", flexDirection: "column", gap: "0.5rem" } }))
             items.push(tray.switch("Fill in missing skip times from AniSkip", { fieldRef: skipRef, onChange: "fop-skip", side: "right" }))
             items.push(tray.switch("Keep the anime name in a song's YouTube search", { fieldRef: keepRef, onChange: "fop-keep", side: "right" }))
+            items.push(tray.switch("Show which episodes each song plays in", { fieldRef: epsRef, onChange: "fop-eps", side: "right" }))
+            items.push(tray.switch("Hide an ending that is the same song as an opening", { fieldRef: edSameRef, onChange: "fop-edsame", side: "right" }))
             items.push(tray.input({ label: "Your name on Songs database entries (empty = your AniList name)", fieldRef: nameRef, onChange: "fop-name", placeholder: contributor() }))
             return tray.stack(items, { gap: 3 })
         })
@@ -1696,6 +1741,7 @@ function init() {
             daily: !!sh0.daily,           // send once a day while Seanime is open
             useShared: sh0.useShared !== false, // use community times when nothing else finds any
             pullStart: !!sh0.pullStart,   // download community data when Seanime starts
+            dbFirst: sh0.dbFirst !== false, // look for songs in the community database before the song sites
             lastSend: Number(sh0.lastSend) || 0,
             lastPull: clean(sh0.lastPull),
             msg: clean(sh0.msg),
@@ -1939,6 +1985,7 @@ function init() {
                 + "<details id=\"sh\"><summary>Community sharing <small>send and download skip times and songs</small></summary>"
                 + "<div class=\"dim\">Share the skip times and songs you saved with everyone who uses this plugin, and use theirs when nothing else finds any. Your name (set in the tray) is shown with what you send. AniSkip times are not sent.</div>"
                 + "<h3>Download</h3><label><input type=\"checkbox\" data-k=\"useShared\">Use community times when nothing else finds any</label>"
+                + "<label><input type=\"checkbox\" data-k=\"dbFirst\">Look for songs in the community database first (the song sites are only asked when it has none)</label>"
                 + "<label><input type=\"checkbox\" data-k=\"pullStart\">Download community data when Seanime starts</label>"
                 + "<h3>Send my data</h3><label><input type=\"checkbox\" data-k=\"onEpisode\">After every episode (when it ends or the player is closed)</label>"
                 + "<label><input type=\"checkbox\" data-k=\"onAnime\">When I finish the last episode of an anime</label>"
@@ -1978,7 +2025,7 @@ function init() {
                 const eps = Object.keys(a.episodes).map((n) => ({ n: Number(n), op: a.episodes[n].op || null, ed: a.episodes[n].ed || null })).sort((x, y) => x.n - y.n)
                 return { id: Number(id), title: a.title, short: a.short || a.title, themes: [].concat(a.themes.op || [], a.themes.ed || []).map((t) => Object.assign({}, t, { key: songKey(t) })), eps: eps, updated: a.updated || 0 }
             }).sort((x, y) => String(x.title).localeCompare(String(y.title)))
-            pageState.set({ list: list, share: { onEpisode: share.onEpisode, onAnime: share.onAnime, onStart: share.onStart, daily: share.daily, useShared: share.useShared, pullStart: share.pullStart, keepAnime: settings.keepAnime, msg: share.msg, busy: sharing } })
+            pageState.set({ list: list, share: { onEpisode: share.onEpisode, onAnime: share.onAnime, onStart: share.onStart, daily: share.daily, useShared: share.useShared, dbFirst: share.dbFirst, pullStart: share.pullStart, keepAnime: settings.keepAnime, msg: share.msg, busy: sharing } })
         }
         wv.channel.on("sdb:ready", () => pushPage())
         wv.channel.on("sdb:open", async (p) => {
@@ -1989,7 +2036,7 @@ function init() {
         })
         wv.channel.on("sdb:share", (p) => {
             if (!p) return
-            ;["onEpisode", "onAnime", "onStart", "daily", "useShared", "pullStart"].forEach((k) => { if (typeof p[k] === "boolean") share[k] = p[k] })
+            ;["onEpisode", "onAnime", "onStart", "daily", "useShared", "dbFirst", "pullStart"].forEach((k) => { if (typeof p[k] === "boolean") share[k] = p[k] })
             saveShare()
             pushPage()
             if (p.useShared === true && !share.lastPull) pullNow().catch(() => {})
