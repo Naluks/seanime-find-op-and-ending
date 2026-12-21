@@ -7,20 +7,28 @@
 </head>
 <body>
 <header>
-  <div class="brand"><img src="icon.png" alt="" width="22" height="22"><span>Seanime Songs</span></div>
-  <div class="hbtns"><button id="listenBtn" class="primary" title="Listen to the song playing in this tab">What song is this?</button> <button id="gear" title="Settings">Settings</button></div>
+  <span class="brand">Seanime Songs</span>
+  <span class="hbtns"><button id="listenBtn" title="Listen to the song playing in this tab">What song is this?</button> <button id="gear" title="Settings">Settings</button></span>
 </header>
 <main id="songsView">
   <section id="listen" class="listen" hidden></section>
   <section class="anime">
-    <div class="lbl">Anime to search</div>
+    <div class="lbl">Anime</div>
     <div id="chips" class="chips"></div>
     <form id="searchForm" class="search">
-      <input id="q" type="text" placeholder="Search by name: Japanese, English or short name (e.g. TenSura)" autocomplete="off">
+      <select id="mode" title="What to search for">
+        <option value="anime">Anime</option>
+        <option value="song">Song</option>
+        <option value="artist">Artist</option>
+        <option value="both">Song or artist</option>
+      </select>
+      <input id="q" type="text" placeholder="Name in Japanese, English or short (TenSura)" autocomplete="off">
       <button type="submit">Search</button>
     </form>
   </section>
   <div id="status" class="status"></div>
+  <section id="hits" class="hits" hidden></section>
+  <h2 id="heading" class="heading" hidden></h2>
   <div id="sites" class="sites"></div>
   <section id="lists" class="cols"></section>
   <div id="foot" class="foot"></div>

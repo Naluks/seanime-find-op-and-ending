@@ -3,7 +3,7 @@
 
 export const SB_URL = "https://ycqkuszusmaivnjydocw.supabase.co"
 export const SB_KEY = "sb_publishable_qgKsIERc3IlS_i7fPerRdQ_Tn9JgsP2" // the public key: safe to ship, it can only do what the database rules allow
-export const VERSION = "1.1.0"
+export const VERSION = "1.2.0"
 
 export const clean = (s) => String(s === undefined || s === null ? "" : s)
 
@@ -21,6 +21,10 @@ export const DEFAULTS = {
     auddToken: "",      // your own AudD token (kept only in this browser)
     acrHost: "", acrKey: "", acrSecret: "", // your own ACRCloud project (kept only in this browser)
     listenSeconds: 10,
+    showEps: false,     // show which episodes a song plays in
+    hideEdSame: false,  // hide an ending that is the same song as an opening
+    titleLang: "english", // how an anime's name is shown: "english", "romaji" or "native" (Japanese letters)
+    searchMode: "anime",  // what the search box looks for: "anime", "song", "artist" or "both" (song or artist)
 }
 
 // ------------------------------------------------------------ storage
@@ -283,6 +287,12 @@ export const namesOf = (m) => {
     const t = (m && m.title) || {}
     return [t.english, t.romaji, t.native].concat((m && m.synonyms) || []).map(clean).map((x) => x.trim()).filter((x, i, a) => x && a.indexOf(x) === i)
 }
+// the name to show: english, romaji (Japanese in our letters) or native (Japanese letters)
+export const displayTitle = (m, lang) => {
+    const t = (m && m.title) || {}
+    const pick = lang === "romaji" ? [t.romaji, t.english, t.native] : lang === "native" ? [t.native, t.romaji, t.english] : [t.english, t.romaji, t.native]
+    return clean(pick.filter(Boolean)[0] || "Anime " + (m && m.id))
+}
 export const titleOf = (m) => {
     const t = (m && m.title) || {}
     return clean(t.english || t.romaji || t.native || "Anime " + (m && m.id))
@@ -542,17 +552,41 @@ const sourcesSig = (s) => [s.dbFirst ? 1 : 0, s.alsoSites ? 1 : 0, s.anisongdb ?
 
 // what the person sees: hidden songs removed, numbered again from 1, optionally from one site only
 export async function viewPrefs() { return load("view", {}) }
-export function shown(data, pv) {
+// text MyAnimeList adds after an artist ("(eps 4,6,8) More Videos Episode Videos ...") is removed; the artist stays whole and the episodes go to ranges
+export function cleanSong(t) {
+    let a = clean(t.artist).replace(/&nbsp;?|\u00a0/gi, " ").replace(/\s+/g, " ").trim()
+    let eps = ""
+    const m = a.match(/\(\s*eps?\b[^)]*\)?/i)
+    if (m) { eps = m[0]; a = a.slice(0, m.index) }
+    a = a.replace(/\s+(more videos|episode videos)\b[\s\S]*$/i, "").replace(/(\s+episode\s+\d+)+\s*$/i, "").replace(/\s+Edit$/i, "").trim()
+    const out = Object.assign({}, t, { artist: a })
+    if ((!out.ranges || !out.ranges.length) && eps) out.ranges = parseRange(eps.replace(/[()]/g, ""))
+    return out
+}
+export function epsText(t) {
+    return t.ranges && t.ranges.length ? "eps " + t.ranges.map((r) => (r[0] === r[1] ? r[0] : r[0] + "-" + r[1])).join(", ") : ""
+}
+
+// what the person sees: hidden songs removed, numbered again from 1, optionally from one site only.
+// opts.edSame: leave out an ending that is the same song as an opening.
+export function shown(data, pv, opts) {
     pv = pv || {}
+    opts = opts || {}
     if (!data) return { op: [], ed: [], hidden: 0, pick: "", sites: [] }
-    const base = pv.pick && data.bySite && data.bySite[pv.pick] ? data.bySite[pv.pick] : data
+    const base0 = pv.pick && data.bySite && data.bySite[pv.pick] ? data.bySite[pv.pick] : data
+    const base = { op: base0.op.map(cleanSong), ed: base0.ed.map(cleanSong) }
+    if (opts.edSame) {
+        const ops = {}
+        base.op.forEach((t) => { ops[songKey(t)] = 1 })
+        base.ed = base.ed.filter((t) => { const k = songKey(t); return k.charAt(0) === "#" || !ops[k] })
+    }
     const hide = {}
     ;(pv.hide || []).forEach((k) => { hide[k] = 1 })
     let hidden = 0
     const keep = (l) => l.filter((t) => { if (hide[songKey(t)]) { hidden++; return false } return true })
     const number = (l, p) => keep(l).map((t, i) => Object.assign({}, t, { label: p + (i + 1) }))
     const sites = SITES.map((s) => s.key).filter((k) => data.bySite && data.bySite[k])
-    return { op: number(base.op, "OP "), ed: number(base.ed, "ED "), hidden: hidden, pick: base === data ? "" : pv.pick, sites: sites }
+    return { op: number(base.op, "OP "), ed: number(base.ed, "ED "), hidden: hidden, pick: base0 === data ? "" : pv.pick, sites: sites }
 }
 export async function setPref(id, patch) {
     const all = await viewPrefs()

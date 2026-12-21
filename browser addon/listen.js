@@ -219,3 +219,62 @@ export async function findAnime(heard, settings) {
     }
     return out
 }
+
+// ------------------------------------------------------------ search by song, artist or both
+// mode: "song", "artist" or "both" (song or artist). Looks in the community database first, then AnisongDB.
+// Result: [{ anilist, mal, name, songs:[{label,title,artist,source}] }] (one entry per anime)
+export async function searchSongs(text, mode, settings) {
+    const q = clean(text).trim()
+    if (norm(q).length < 2) return []
+    const nq = norm(q)
+    const wantSong = mode !== "artist", wantArtist = mode !== "song"
+    const matches = (title, artist) => (wantSong && norm(title).indexOf(nq) >= 0) || (wantArtist && norm(artist).indexOf(nq) >= 0)
+    const groups = {}
+    const add = (anilist, mal, name, s) => {
+        const k = anilist ? "a" + anilist : "m" + mal
+        const g = groups[k] = groups[k] || { anilist: anilist, mal: mal, name: name || "", songs: [] }
+        if (!g.name && name) g.name = name
+        if (!g.songs.some((x) => x.label === s.label && songKey(x) === songKey(s))) g.songs.push(s)
+    }
+    // 1. the community database (its saved lists are searched as text, then checked song by song)
+    try {
+        const rows = await sbGet("song_lists?select=anilist_id,mal_id,title,themes&songs_text=ilike." + encodeURIComponent("*" + nq.replace(/[*%,]/g, "") + "*") + "&limit=40", "Community songs")
+        rows.forEach((r) => {
+            ;["op", "ed"].forEach((k) => ((r.themes && r.themes[k]) || []).forEach((t) => {
+                if (matches(t.title, t.artist)) add(Number(r.anilist_id), Number(r.mal_id) || 0, clean(r.title), { label: clean(t.label), title: clean(t.title), artist: clean(t.artist), source: SITE_NAME.db })
+            }))
+        })
+    }
+    catch (e) {}
+    // 2. AnisongDB
+    if (settings.anisongdb) {
+        try {
+            const f = { search: q, partial_match: true }
+            const rows = await postJson("https://anisongdb.com/api/search_request", {
+                filters: { song_types: ["opening", "ending"] }, and_logic: false, ignore_duplicate: false,
+                anime_search_filter: f, artist_search_filter: f, composer_search_filter: f, song_name_search_filter: f,
+            }, "AnisongDB")
+            ;(Array.isArray(rows) ? rows : []).forEach((r) => {
+                if (!r || r.isDub || !matches(r.songName, r.songArtist)) return
+                const l = r.linked_ids || {}
+                const id = Number(l.anilist) || 0, mal = Number(l.myanimelist) || 0
+                const m = clean(r.songType).match(/^(opening|ending)\s*(\d+)?/i)
+                if ((!id && !mal) || !m) return
+                add(id, mal, clean(r.animeENName || r.animeJPName), { label: (m[1].toLowerCase() === "opening" ? "OP" : "ED") + (m[2] ? " " + m[2] : ""), title: clean(r.songName), artist: clean(r.songArtist), source: SITE_NAME.anisongdb })
+            })
+        }
+        catch (e) {}
+    }
+    const out = Object.keys(groups).map((k) => groups[k]).sort((a, b) => b.songs.length - a.songs.length).slice(0, 25)
+    // names for the anime that came without one: one AniList request for all of them
+    const need = out.filter((g) => !g.name && g.anilist).map((g) => g.anilist)
+    if (need.length) {
+        try {
+            const res = await fx("https://graphql.anilist.co", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query: "query($ids:[Int]){Page(perPage:50){media(id_in:$ids,type:ANIME){id title{romaji english native}}}}", variables: { ids: need } }) }, 15000)
+            const j = await res.json()
+            ;(((j.data || {}).Page || {}).media || []).forEach((m) => { const g = out.find((x) => x.anilist === m.id); if (g) g.media = m })
+        }
+        catch (e) {}
+    }
+    return out
+}

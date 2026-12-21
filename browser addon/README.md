@@ -14,6 +14,9 @@ Extract the zip, then see *Install* below.
 - **Anime to search** is always shown first, with a **search box** for a manual search. You can search by **Japanese**, **English** or a **short name** (TenSura, SnK, ...). Short names come from the AniList synonyms, from the initials of the titles, and from **your own list** (Settings, one `short = full name` per line).
 - **Your community database first.** If it already has the songs, the add-on shows them straight away and does not ask the other sites. Songs it does not have are searched on **AnisongDB** and **MyAnimeList** (the same reading code as the plugin) and **added to the database automatically**.
 - **Songs from:** when several sources answered, pick the one you trust (Best, Community database, AnisongDB, MyAnimeList).
+- **Search by song, artist or both:** the select next to the search box. Results are grouped by anime; click one to open its songs. The anime's name above the songs links to its AniList page.
+- **Options:** show which episodes each song plays in, hide an ending that is the same song as an opening (an anime that plays its opening at the end of episode 1), and show anime names in English, romaji or Japanese letters.
+- Text MyAnimeList adds after an artist ("(eps 4,6,8) More Videos ...") is removed; the artist name is kept whole.
 - **Hide** a song for yourself (the rest renumbers). **Report wrong** sends a report: when 3 different people report a song, it is hidden for everybody.
 - **Automatic on AniList and MyAnimeList pages:** the number on the icon is how many songs were found.
 - **What song is this?** button: listens to the audio of the current tab for 10 seconds (5 to 20 in Settings), names the song with **AudD** or **ACRCloud**, then tells you the **anime and which OP or ED** it is. It looks in your community database first, then AnisongDB, then asks MyAnimeList to confirm the number (MyAnimeList has no song search, so it only confirms). Click the anime's name to open its song list. The tab keeps playing out loud while it listens; keep the add-on window open until it finishes.
@@ -54,3 +57,9 @@ Each person uses their own key, so nothing secret is in this public code. In Set
 - When you press **What song is this?**, a few seconds of the tab's audio are sent to the recognizer you chose, and nowhere else.
 - Only the songs, the AniList id and your add-on name are sent. Nothing about you or what you watch.
 - The AnisongDB and MyAnimeList readers are the ones from the plugin; the add-on was tested with the sites' answers copied by hand, not with the live sites. Song recognition was tested with a fake audio tone and fake recognizer answers; the real AudD and ACRCloud were not called.
+
+## Changelog
+
+- **1.2.0** - New calmer design (the old one is saved in `backups/addon-design-v1.1.0` in the repo). Search by song, artist or both. Anime name links to AniList. Names in English, romaji or Japanese letters. Options: show episodes, hide an ending that is the same song as an opening. Artist names no longer carry MyAnimeList's extra text.
+- **1.1.0** - What song is this? button.
+- **1.0.0** - First version.

@@ -6,67 +6,70 @@
 <title>Anime OP / ED Catalogue</title>
 <meta name="description" content="Community catalogue of anime opening and ending skip times and songs, collected by the Find OP and END plugin for Seanime.">
 <style>
-:root{--bg:#0b0b10;--panel:#14141c;--panel2:#1b1b26;--line:#272735;--text:#ececf3;--dim:#9a9ab0;--acc:#7c6cff;--acc2:#a99cff;--ok:#4ade80;--op:#7c6cff;--ed:#f472b6}
-:root[data-theme=light]{--bg:#f6f6fb;--panel:#fff;--panel2:#f0f0f8;--line:#e1e1ee;--text:#16161f;--dim:#62627a;--acc:#5a49e6;--acc2:#4a3acc}
-@media (prefers-color-scheme:light){:root:not([data-theme=dark]){--bg:#f6f6fb;--panel:#fff;--panel2:#f0f0f8;--line:#e1e1ee;--text:#16161f;--dim:#62627a;--acc:#5a49e6;--acc2:#4a3acc}}
+:root{--bg:#17171a;--panel:#1e1e22;--line:#34343a;--text:#e8e6e1;--dim:#9b9aa1;--link:#8fb4ff;--mark:#d9a441}
+:root[data-theme=light]{--bg:#f7f6f2;--panel:#ffffff;--line:#d9d6cd;--text:#1f1e1b;--dim:#6b6962;--link:#1f4fb8;--mark:#a46a00}
+@media (prefers-color-scheme:light){:root:not([data-theme=dark]){--bg:#f7f6f2;--panel:#ffffff;--line:#d9d6cd;--text:#1f1e1b;--dim:#6b6962;--link:#1f4fb8;--mark:#a46a00}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 Inter,system-ui,-apple-system,Segoe UI,sans-serif}
-.wrap{max-width:1040px;margin:0 auto;padding:0 16px}
-header.hero{padding:56px 0 36px;background:radial-gradient(900px 300px at 20% -10%,color-mix(in srgb,var(--acc) 28%,transparent),transparent),radial-gradient(700px 260px at 90% 0,color-mix(in srgb,var(--ed) 16%,transparent),transparent)}
-.top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:28px;font-size:14px}
-.top a{color:var(--dim);text-decoration:none}.top a:hover{color:var(--text)}
-.brand{display:flex;align-items:center;gap:10px;font-weight:700;color:var(--text)}
-.brand i{width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,var(--op),var(--ed));display:grid;place-items:center;font-style:normal;font-size:15px;color:#fff}
-h1{font-size:clamp(28px,5vw,46px);line-height:1.1;margin:0 0 12px;letter-spacing:-.02em}
-h1 span{background:linear-gradient(90deg,var(--acc2),var(--ed));-webkit-background-clip:text;background-clip:text;color:transparent}
-.lead{color:var(--dim);max-width:620px;font-size:17px;margin:0 0 24px}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--link)}
+.wrap{max-width:880px;margin:0 auto;padding:0 16px}
+header.hero{padding:28px 0 20px;border-bottom:1px solid var(--line)}
+.top{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:24px;font-size:14px;flex-wrap:wrap}
+.top a{color:var(--dim);text-decoration:none}.top a:hover{color:var(--text);text-decoration:underline}
+.brand{font-weight:600;color:var(--text)}
+h1{font-size:26px;line-height:1.25;margin:0 0 10px;font-weight:650}
+.lead{color:var(--dim);max-width:640px;margin:0 0 18px}
 .install{display:flex;gap:8px;flex-wrap:wrap;align-items:stretch;max-width:680px}
-.install code{flex:1 1 320px;min-width:0;overflow:auto;white-space:nowrap;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:11px 14px;font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
-button,.btn{font:inherit;cursor:pointer;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--text);padding:10px 16px;text-decoration:none;display:inline-block}
-button:hover,.btn:hover{border-color:var(--acc)}
-.primary{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
-.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-top:22px;max-width:900px;counter-reset:s}
-.steps div{background:color-mix(in srgb,var(--panel) 85%,transparent);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:14px;color:var(--dim)}
-.steps div:before{counter-increment:s;content:counter(s);display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--acc);color:#fff;font-size:12px;font-weight:700;margin-right:8px}
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:8px 0 28px}
-.stat{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
-.stat b{display:block;font-size:28px;letter-spacing:-.02em}.stat span{color:var(--dim);font-size:13px}
-.tabs{display:flex;gap:6px;border-bottom:1px solid var(--line);margin-bottom:16px;overflow-x:auto}
-.tab{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;padding:10px 14px;color:var(--dim);white-space:nowrap}
-.tab[aria-selected=true]{color:var(--text);border-bottom-color:var(--acc)}
-.search{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit;margin-bottom:14px}
-.search:focus{outline:2px solid var(--acc);outline-offset:1px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;margin-bottom:10px;overflow:hidden}
-.card>summary{list-style:none;cursor:pointer;padding:14px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.install code{flex:1 1 320px;min-width:0;overflow:auto;white-space:nowrap;background:var(--panel);border:1px solid var(--line);border-radius:3px;padding:8px 10px;font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
+button,.btn{font:inherit;cursor:pointer;border-radius:3px;border:1px solid var(--line);background:var(--panel);color:var(--text);padding:7px 12px;text-decoration:none;display:inline-block}
+button:hover,.btn:hover{border-color:var(--dim)}
+.primary{font-weight:600}
+.steps{margin:16px 0 0;padding-left:1.2rem;color:var(--dim);font-size:14px}
+.steps li{margin:2px 0}
+.stats{display:flex;flex-wrap:wrap;gap:6px 22px;margin:18px 0 14px;color:var(--dim);font-size:14px}
+.stat b{color:var(--text);font-weight:650;margin-right:4px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:12px;overflow-x:auto}
+.tab{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;padding:8px 12px;color:var(--dim);white-space:nowrap}
+.tab[aria-selected=true]{color:var(--text);border-bottom-color:var(--text)}
+.search{width:100%;padding:9px 10px;border-radius:3px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit;margin-bottom:8px}
+.search:focus{outline:2px solid var(--link);outline-offset:1px}
+.opts{display:flex;flex-wrap:wrap;gap:4px 18px;margin:0 0 12px;font-size:14px;color:var(--dim)}
+.opts label{display:flex;gap:6px;align-items:center;cursor:pointer}
+.card{border-top:1px solid var(--line)}
+.card:last-of-type{border-bottom:1px solid var(--line)}
+.card>summary{list-style:none;cursor:pointer;padding:10px 2px;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
 .card>summary::-webkit-details-marker{display:none}
-.card>summary:before{content:"▸";color:var(--dim);transition:transform .15s}
-.card[open]>summary:before{transform:rotate(90deg)}
+.card>summary:before{content:"+";color:var(--dim);width:.9rem;font-family:ui-monospace,monospace}
+.card[open]>summary:before{content:"\2212"}
 .name{font-weight:600;flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
-.pill{font-size:12px;padding:2px 9px;border-radius:99px;background:var(--panel2);color:var(--dim);border:1px solid var(--line)}
-.body{padding:0 16px 14px;overflow-x:auto}
+.name a{color:inherit;text-decoration:none;border-bottom:1px dotted var(--dim)}.name a:hover{color:var(--link)}
+.pill{font-size:13px;color:var(--dim)}
+.body{padding:0 2px 12px 1.4rem;overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:14px}
-th{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--dim);text-align:left;font-weight:600}
-th,td{padding:8px 10px 8px 0;border-top:1px solid var(--line);vertical-align:top}
-.k{display:inline-block;min-width:34px;text-align:center;font-size:11px;font-weight:700;padding:1px 7px;border-radius:6px;color:#fff;background:var(--op)}.k.ed{background:var(--ed)}
-.agree{color:var(--ok);font-size:12px}.alt{color:var(--dim);font-size:12px}
-.song{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line);flex-wrap:wrap}
-.song .rep{margin-left:auto;padding:4px 10px;font-size:12px;border-radius:8px;color:var(--dim)}.song .rep:disabled{opacity:.6;cursor:default}.song a{color:var(--acc2);text-decoration:none;font-size:13px}.song a:hover{text-decoration:underline}
-.lb{display:flex;align-items:center;gap:12px;padding:12px 16px;border-top:1px solid var(--line)}
-.lb:first-child{border-top:0}.rank{width:28px;color:var(--dim);font-weight:700}.bar{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--op),var(--ed));margin-top:5px}
-.msg{padding:40px 16px;text-align:center;color:var(--dim)}
-.more{display:block;margin:14px auto}
-footer{padding:36px 0 48px;color:var(--dim);font-size:13px;text-align:center}footer a{color:var(--acc2)}
-a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+th{font-size:12px;color:var(--dim);text-align:left;font-weight:600}
+th,td{padding:6px 10px 6px 0;border-top:1px solid var(--line);vertical-align:top}
+.k{display:inline-block;min-width:32px;text-align:center;font-size:11px;font-weight:600;padding:0 5px;border:1px solid var(--dim);border-radius:3px;color:var(--dim)}.k.ed{border-style:dashed}
+.agree{color:var(--mark);font-size:12px}.alt{color:var(--dim);font-size:12px}
+.song{display:flex;gap:10px;align-items:baseline;padding:6px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.song .sub{color:var(--dim);font-size:13px}
+.song .rep{margin-left:auto;padding:2px 8px;font-size:12px;color:var(--dim)}.song .rep:disabled{opacity:.6;cursor:default}.song a{font-size:13px}
+.lb{display:flex;align-items:center;gap:12px;padding:8px 2px;border-top:1px solid var(--line)}
+.rank{width:28px;color:var(--dim)}.bar{height:3px;background:var(--dim);margin-top:4px;opacity:.5}
+.msg{padding:32px 0;color:var(--dim)}
+.more{display:block;margin:14px 0}
+footer{padding:28px 0 40px;color:var(--dim);font-size:13px}
+a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--link);outline-offset:2px}
 </style>
 </head>
 <body>
 <header class="hero"><div class="wrap">
-  <div class="top"><div class="brand"><i>♪</i>OP / ED Catalogue</div>
+  <div class="top"><div class="brand">OP / ED Catalogue</div>
     <div style="display:flex;gap:16px;align-items:center"><a href="https://github.com/Naluks/seanime-find-op-and-ending">GitHub</a><a href="https://github.com/Naluks/seanime-find-op-and-ending/releases/latest/download/browser-addon.zip">Download browser add-on</a><a href="https://seanime.app">Seanime</a><button id="theme" aria-label="Toggle light and dark" style="padding:6px 12px">Theme</button></div></div>
-  <h1>Skip times and songs,<br><span>shared by people who watch</span></h1>
+  <h1>Anime skip times and songs, shared by the people who watch</h1>
   <p class="lead">A community catalogue of anime opening and ending timestamps and songs, collected by the <b>Find OP and END</b> plugin for Seanime. Use it in the app, in your <a href="https://github.com/Naluks/seanime-find-op-and-ending/tree/main/browser%20addon">browser with the add-on</a>, or browse it here.</p>
   <div class="install"><code id="url">https://raw.githubusercontent.com/Naluks/seanime-find-op-and-ending/main/find-op-and-end.json</code><button class="primary" id="copy">Copy plugin URL</button></div>
-  <div class="steps"><div>In Seanime open Extensions → Add extension and paste the URL.</div><div>Grant its permissions and reload the app.</div><div>Open Songs database → Community sharing to send and download.</div></div>
+  <ol class="steps"><li>In Seanime open Extensions, Add extension, and paste the URL.</li><li>Grant its permissions and reload the app.</li><li>Open Songs database, Community sharing, to send and download.</li></ol>
+</div></header>
 </div></header>
 
 <main class="wrap">
@@ -77,9 +80,10 @@ a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var
     <button class="tab" role="tab" aria-selected="false" data-t="who">Contributors</button>
   </div>
   <input class="search" id="q" type="search" placeholder="Search by anime title, AniList id, song or contributor" aria-label="Search">
+  <div class="opts" id="opts" hidden><label><input type="checkbox" id="oEps"> Show which episodes each song plays in</label><label><input type="checkbox" id="oSame"> Hide an ending that is the same song as an opening</label></div>
   <div id="out"><div class="msg">Loading the catalogue…</div></div>
 </main>
-<footer><div class="wrap">Data is sent by users of the plugin and is not verified. AniSkip times are not included. · <a href="https://github.com/Naluks/seanime-find-op-and-ending">Source</a></div></footer>
+<footer><div class="wrap">Data is sent by users of the plugin and is not verified. AniSkip times are not included. <a href="https://github.com/Naluks/seanime-find-op-and-ending">Source</a></div></footer>
 
 <script>
 (function(){
@@ -100,6 +104,14 @@ if(!res.op.length&&!res.ed.length&&!hidden){var best=rows.slice().sort(function(
 ["op","ed"].forEach(function(kind){((best.themes&&best.themes[kind])||[]).forEach(function(t){var k=sKey(t);if(Object.keys(who[id+"|"+k]||{}).length>=LIMIT)return;var c=Object.assign({},t);c.key=k;c.votes=1;res[kind].push(c)})})}
 var names=[];rows.forEach(function(r){if(names.indexOf(r.by_name)<0)names.push(r.by_name)});
 if(res.op.length||res.ed.length)out.push({anilist_id:Number(id),title:rows[0].title||"",by_name:names.length>1?names.length+" people":names[0],themes:res,n:rows.length,hidden:hidden})});return out}
+var OPT={eps:false,same:false};try{OPT.eps=localStorage.getItem("fop-eps")==="1";OPT.same=localStorage.getItem("fop-edsame")==="1"}catch(e){}
+function parseEps(x){var r=[];String(x||"").replace(/eps?\.?/ig,"").split(",").forEach(function(p){var m=p.trim().match(/^(\d+)\s*(?:-\s*(\d+))?$/);if(m)r.push([Number(m[1]),Number(m[2]||m[1])])});return r}
+// text MyAnimeList adds after an artist ("(eps 4,6,8) More Videos Episode Videos ...") is removed; the artist stays whole
+function cleanSong(t){var a=String(t.artist||"").replace(/&nbsp;?|\u00a0/gi," ").replace(/\s+/g," ").trim(),eps="",m=a.match(/\(\s*eps?\b[^)]*\)?/i);if(m){eps=m[0];a=a.slice(0,m.index)}
+a=a.replace(/\s+(more videos|episode videos)\b[\s\S]*$/i,"").replace(/(\s+episode\s+\d+)+\s*$/i,"").replace(/\s+Edit$/i,"").trim();var o=Object.assign({},t,{artist:a});if((!o.ranges||!o.ranges.length)&&eps)o.ranges=parseEps(eps.replace(/[()]/g,""));return o}
+function epsText(t){return t.ranges&&t.ranges.length?"eps "+t.ranges.map(function(r){return r[0]===r[1]?r[0]:r[0]+"-"+r[1]}).join(", "):""}
+function view(themes){var op=((themes&&themes.op)||[]).map(cleanSong),ed=((themes&&themes.ed)||[]).map(cleanSong);if(OPT.same){var ks={};op.forEach(function(t){ks[sKey(t)]=1});var n=ed.length;ed=ed.filter(function(t){var k=sKey(t);return k.charAt(0)==="#"||!ks[k]});if(ed.length!==n)ed=ed.map(function(t,i){return Object.assign({},t,{label:"ED "+(i+1)})})}return{op:op,ed:ed}}
+function animeLink(id,text){var a=el("a","",text);a.href="https://anilist.co/anime/"+id;a.target="_blank";a.rel="noopener noreferrer";a.title="Open on AniList";a.onclick=function(e){e.stopPropagation()};return a}
 function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e}
 function mm(x){x=Math.round(x);return Math.floor(x/60)+":"+("0"+(x%60)).slice(-2)}
 function get(path){return fetch(URL_+path,{headers:{apikey:KEY}}).then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.json()})}
@@ -113,22 +125,23 @@ function ytOk(u){return /^https:\/\/(www\.youtube\.com|youtu\.be|v\.animethemes\
 function more(out,total){if(total>shown){var b=el("button","more","Show more ("+(total-shown)+" left)");b.onclick=function(){shown+=40;draw()};out.appendChild(b)}}
 function timesView(out,q){var A=animeMap().filter(function(a){return!q||(a.title||"").toLowerCase().indexOf(q)>-1||String(a.id)===q||JSON.stringify(a.eps).toLowerCase().indexOf(q)>-1&&q.length>2});
 if(!A.length){out.appendChild(el("div","msg",T.length?"No match.":"Nothing has been shared yet. Be the first: turn on sending in the plugin."));return}
-A.slice(0,shown).forEach(function(a){var d=el("details","card"),s=el("summary");s.appendChild(el("span","name",a.title||("AniList #"+a.id)));s.appendChild(el("span","pill",Object.keys(a.eps).length+" episodes"));d.appendChild(s);
+A.slice(0,shown).forEach(function(a){var d=el("details","card"),s=el("summary");var nm=el("span","name");nm.appendChild(animeLink(a.id,a.title||("AniList #"+a.id)));s.appendChild(nm);s.appendChild(el("span","pill",Object.keys(a.eps).length+" episodes"));d.appendChild(s);
 var b=el("div","body"),t=el("table"),h=el("tr");["Ep","Opening","Ending"].forEach(function(x){h.appendChild(el("th","",x))});t.appendChild(h);
 Object.keys(a.eps).map(Number).sort(function(x,y){return x-y}).forEach(function(n){var tr=el("tr");tr.appendChild(el("td","",String(n)));["op","ed"].forEach(function(k){var td=el("td"),g=agg(a.eps[n][k]);if(!g.length)td.textContent="–";else{var top=g[0];td.appendChild(el("span","k"+(k==="ed"?" ed":""),k.toUpperCase()));td.appendChild(document.createTextNode(" "+mm(top.s)+" – "+mm(top.e)+" "));td.appendChild(el("span","agree",top.n>1?top.n+" agree":"by "+top.by[0]));if(g.length>1){td.appendChild(document.createElement("br"));td.appendChild(el("span","alt","also: "+g.slice(1,4).map(function(x){return mm(x.s)+"–"+mm(x.e)}).join(", ")))}}tr.appendChild(td)});t.appendChild(tr)});
 b.appendChild(t);d.appendChild(b);out.appendChild(d)});more(out,A.length)}
 function songsView(out,q){var L=SC.filter(function(r){var t=r.themes||{},x=(r.title||"")+" "+r.anilist_id+" "+r.by_name+" "+[].concat(t.op||[],t.ed||[]).map(function(s){return(s.title||"")+" "+(s.artist||"")}).join(" ");return!q||x.toLowerCase().indexOf(q)>-1}).sort(function(a,b){return(a.title||"").localeCompare(b.title||"")});
 if(!L.length){out.appendChild(el("div","msg",SC.length?"No match.":"No songs have been shared yet."));return}
-L.slice(0,shown).forEach(function(r){var d=el("details","card"),s=el("summary");s.appendChild(el("span","name",r.title||("AniList #"+r.anilist_id)));s.appendChild(el("span","pill","shared by "+r.by_name+(r.n>1?" ("+r.n+" lists compared)":"")));d.appendChild(s);var b=el("div","body");
-[["op",r.themes&&r.themes.op||[]],["ed",r.themes&&r.themes.ed||[]]].forEach(function(p){p[1].forEach(function(t){var row=el("div","song");row.appendChild(el("span","k"+(p[0]==="ed"?" ed":""),t.label||p[0].toUpperCase()));row.appendChild(el("span","",(t.title||"Unknown")+(t.artist?" – "+t.artist:"")));var a=el("a","",t.link&&ytOk(t.link)?"Watch":"Search on YouTube");a.href=t.link&&ytOk(t.link)?t.link:"https://www.youtube.com/results?search_query="+encodeURIComponent([r.title,t.title,t.artist].filter(Boolean).join(" "));a.target="_blank";a.rel="noopener noreferrer";row.appendChild(a);
+L.slice(0,shown).forEach(function(r){var d=el("details","card"),s=el("summary");var nm=el("span","name");nm.appendChild(animeLink(r.anilist_id,r.title||("AniList #"+r.anilist_id)));s.appendChild(nm);s.appendChild(el("span","pill","shared by "+r.by_name+(r.n>1?" ("+r.n+" lists compared)":"")));d.appendChild(s);var b=el("div","body");
+var V=view(r.themes);[["op",V.op],["ed",V.ed]].forEach(function(p){p[1].forEach(function(t){var row=el("div","song");row.appendChild(el("span","k"+(p[0]==="ed"?" ed":""),t.label||p[0].toUpperCase()));row.appendChild(el("span","",(t.title||"Unknown")+(t.artist?" – "+t.artist:"")));if(OPT.eps&&epsText(t))row.appendChild(el("span","sub",epsText(t)));var a=el("a","",t.link&&ytOk(t.link)?"Watch":"Search on YouTube");a.href=t.link&&ytOk(t.link)?t.link:"https://www.youtube.com/results?search_query="+encodeURIComponent([r.title,t.title,t.artist].filter(Boolean).join(" "));a.target="_blank";a.rel="noopener noreferrer";row.appendChild(a);
 if(r.reportable){var rk=r.anilist_id+"|"+(t.key||sKey(t)),rb=el("button","rep",mine()[rk]?"Reported":"Report wrong");rb.disabled=!!mine()[rk];rb.onclick=function(){if(!confirm("Report \""+(t.title||"this song")+"\" as wrong for this anime? Songs reported by 3 different people are hidden."))return;rb.disabled=true;rb.textContent="Sending...";report(r.anilist_id,t.key||sKey(t)).then(function(){remember(rk);rb.textContent="Reported, thank you"},function(){rb.disabled=false;rb.textContent="Could not send";});};row.appendChild(rb)}
 b.appendChild(row)})});
 d.appendChild(b);out.appendChild(d)});more(out,L.length)}
 function whoView(out,q){var m={};T.forEach(function(r){var c=m[r.by_name]||(m[r.by_name]={n:0,s:0});c.n++});S.forEach(function(r){var c=m[r.by_name]||(m[r.by_name]={n:0,s:0});c.s++});
 var L=Object.keys(m).filter(function(k){return!q||k.toLowerCase().indexOf(q)>-1}).sort(function(a,b){return m[b].n+m[b].s-m[a].n-m[a].s});if(!L.length){out.appendChild(el("div","msg","No contributors yet."));return}
 var max=m[L[0]].n+m[L[0]].s||1,card=el("div","card");L.slice(0,100).forEach(function(k,i){var r=el("div","lb");r.appendChild(el("span","rank",String(i+1)));var c=el("div");c.style.flex="1";c.appendChild(el("div","name",k));var bar=el("div","bar");bar.style.width=Math.max(4,(m[k].n+m[k].s)/max*100)+"%";c.appendChild(bar);r.appendChild(c);r.appendChild(el("span","pill",m[k].n+" times · "+m[k].s+" songs"));card.appendChild(r)});out.appendChild(card)}
-function draw(){var out=document.getElementById("out");out.textContent="";var q=document.getElementById("q").value.trim().toLowerCase();(tab==="times"?timesView:tab==="songs"?songsView:whoView)(out,q)}
+function draw(){document.getElementById("opts").hidden=tab!=="songs";var out=document.getElementById("out");out.textContent="";var q=document.getElementById("q").value.trim().toLowerCase();(tab==="times"?timesView:tab==="songs"?songsView:whoView)(out,q)}
 document.querySelectorAll(".tab").forEach(function(b){b.onclick=function(){tab=b.dataset.t;shown=40;document.querySelectorAll(".tab").forEach(function(x){x.setAttribute("aria-selected",x===b?"true":"false")});draw()}});
+var oE=document.getElementById("oEps"),oS=document.getElementById("oSame");oE.checked=OPT.eps;oS.checked=OPT.same;oE.onchange=function(){OPT.eps=oE.checked;try{localStorage.setItem("fop-eps",OPT.eps?"1":"0")}catch(e){}draw()};oS.onchange=function(){OPT.same=oS.checked;try{localStorage.setItem("fop-edsame",OPT.same?"1":"0")}catch(e){}draw()};
 document.getElementById("q").oninput=function(){shown=40;draw()};
 document.getElementById("copy").onclick=function(){var b=this,u=document.getElementById("url").textContent;(navigator.clipboard?navigator.clipboard.writeText(u):Promise.reject()).catch(function(){var r=document.createRange();r.selectNode(document.getElementById("url"));getSelection().removeAllRanges();getSelection().addRange(r)}).then(function(){b.textContent="Copied";setTimeout(function(){b.textContent="Copy plugin URL"},1500)})};
 document.getElementById("theme").onclick=function(){var r=document.documentElement,dark=r.getAttribute("data-theme")?r.getAttribute("data-theme")==="dark":!matchMedia("(prefers-color-scheme:light)").matches;r.setAttribute("data-theme",dark?"light":"dark")};
