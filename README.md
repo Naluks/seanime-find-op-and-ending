@@ -101,7 +101,7 @@ Open **Songs database** in the sidebar and expand **Community sharing**. Everyth
 
 ## Browser add-on
 
-The same songs and the same community database, in your browser: the [**browser addon**](https://github.com/Naluks/seanime-find-op-and-ending/tree/main/browser%20addon) folder holds an extension for Chrome, Brave and Edge. Open an anime page on AniList, MyAnimeList or any other site and it shows the openings and endings with YouTube links, and adds what it finds to the database. A **What song is this?** button listens to the tab and tells you the anime and OP/ED. See that folder's README to install it.
+The same songs and the same community database, in your browser: the [**browser addon**](https://github.com/Naluks/seanime-find-op-and-ending/tree/main/browser%20addon) folder holds an extension for Chrome, Brave and Edge. Open an anime page on AniList, MyAnimeList or any other site and it shows the openings and endings with YouTube links, and adds what it finds to the database. A **What song is this?** button listens to the tab and tells you the anime and OP/ED. **[⬇ Download the add-on](https://github.com/Naluks/seanime-find-op-and-ending/releases/latest/download/browser-addon.zip)**, then see that folder's README to install it.
 
 ## Changelog
 - **2.11.3** - Remove on the Songs database page now takes exactly the song you click, by its label too. Before, when an opening and an ending were the same song, removing the ending removed the opening.

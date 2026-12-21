@@ -1,0 +1,38 @@
+name: Browser add-on release
+
+# Builds browser-addon.zip from the "browser addon" folder and publishes it as a release,
+# so the README can offer a one-click download. Runs when the add-on changes, or by hand.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "browser addon/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the zip
+        run: |
+          VERSION=$(python3 -c "import json;print(json.load(open('browser addon/manifest.json'))['version'])")
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          rm -rf build && mkdir -p build/seanime-songs-addon
+          cp -r "browser addon"/. build/seanime-songs-addon/
+          (cd build && zip -qr ../browser-addon.zip seanime-songs-addon)
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="addon-v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" browser-addon.zip --clobber
+            gh release edit "$TAG" --latest
+          else
+            gh release create "$TAG" browser-addon.zip --title "Seanime Songs browser add-on $VERSION" \
+              --notes "Download **browser-addon.zip**, extract it, then in your browser open the extensions page, turn on Developer mode and choose **Load unpacked** on the extracted folder." --latest
+          fi

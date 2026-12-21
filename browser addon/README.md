@@ -4,6 +4,10 @@
 
 A browser extension for **Chrome, Brave and Edge** (Manifest V3). Open an anime page and click its icon: it shows the **openings and endings** of that anime with a **YouTube link** for each song, and **adds the songs it finds to the community database** that the Find OP and END plugin for Seanime uses.
 
+**[⬇ Download the add-on (zip)](https://github.com/Naluks/seanime-find-op-and-ending/releases/latest/download/browser-addon.zip)** | [All releases](https://github.com/Naluks/seanime-find-op-and-ending/releases/latest)
+
+Extract the zip, then see *Install* below.
+
 ## Features
 
 - **Detects the anime by itself** on AniList and MyAnimeList pages (from the page address). On any other site, including watching sites, it guesses the anime from the page title and shows the possible anime at the top, so you can pick the right one.
@@ -17,10 +21,10 @@ A browser extension for **Chrome, Brave and Edge** (Manifest V3). Open an anime 
 
 ## Install (Chrome, Brave, Edge)
 
-1. Download this repository (green **Code** button, **Download ZIP**) and unzip it, or download just the `browser addon` folder.
+1. Click **Download the add-on** at the top of this page and extract the zip.
 2. Open `brave://extensions` (Chrome: `chrome://extensions`, Edge: `edge://extensions`).
 3. Turn on **Developer mode**.
-4. Click **Load unpacked** and choose the `browser addon` folder.
+4. Click **Load unpacked** and choose the extracted `seanime-songs-addon` folder.
 5. Pin the extension (puzzle icon) so its icon is always visible.
 
 After an update, press the reload arrow on the extension's card.
