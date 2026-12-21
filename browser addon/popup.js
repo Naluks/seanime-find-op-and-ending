@@ -1,0 +1,254 @@
+import {
+    getSettings, setSettings, DEFAULTS, fromUrl, titleFromPage, animeById, searchAnime, lookup, getSongs, shown, viewPrefs, setPref,
+    songLink, songCount, songKey, titleOf, reportSong, sendMine, SITE_NAME, remember, whoAmI, load, save,
+} from "./lib.js"
+
+const $ = (id) => document.getElementById(id)
+// building the page with text nodes only: song names come from the internet and are never put in as HTML
+function h(tag, props, kids) {
+    const e = document.createElement(tag)
+    Object.keys(props || {}).forEach((k) => {
+        if (k === "class") e.className = props[k]
+        else if (k === "text") e.textContent = props[k]
+        else if (k.slice(0, 2) === "on") e.addEventListener(k.slice(2), props[k])
+        else e.setAttribute(k, props[k])
+    })
+    ;(kids || []).forEach((c) => { if (c) e.appendChild(typeof c === "string" ? document.createTextNode(c) : c) })
+    return e
+}
+
+const state = { settings: null, media: null, cands: [], data: null, sent: "", busy: false, msg: "", err: false, token: 0 }
+
+function setStatus(text, err) {
+    state.msg = text
+    state.err = !!err
+    const s = $("status")
+    s.textContent = text
+    s.className = "status" + (err ? " err" : "")
+}
+
+// ------------------------------------------------------------ the anime to search
+function renderChips() {
+    const box = $("chips")
+    box.textContent = ""
+    if (!state.cands.length) { box.appendChild(h("div", { class: "empty", text: "No anime detected on this page. Type a name below." })); return }
+    state.cands.forEach((m) => {
+        const t = m.title || {}
+        const sub = [t.native && t.native !== titleOf(m) ? t.native : "", m.year ? String(m.year) : "", m.format].filter(Boolean).join(" | ")
+        box.appendChild(h("div", { class: "chip" + (state.media && state.media.id === m.id ? " on" : ""), title: sub, onclick: () => choose(m, false) }, [titleOf(m), sub ? h("small", { text: sub }) : null]))
+    })
+}
+
+async function choose(m, force) {
+    const mine = ++state.token
+    state.media = m
+    state.data = null
+    state.sent = ""
+    renderChips()
+    renderLists()
+    setStatus("Searching the songs of " + titleOf(m) + "...")
+    try {
+        const r = await lookup(m, state.settings, !!force)
+        if (mine !== state.token) return
+        state.data = r.data
+        state.sent = r.sent
+    }
+    catch (e) {
+        if (mine !== state.token) return
+        setStatus("Could not search: " + e.message, true)
+        return
+    }
+    renderAll()
+}
+
+async function search(text) {
+    const mine = ++state.token
+    setStatus("Looking for \"" + text + "\"...")
+    try {
+        const found = await searchAnime(text, state.settings)
+        if (mine !== state.token) return
+        if (!found.length) { state.cands = []; renderChips(); setStatus("No anime found for \"" + text + "\".", true); return }
+        state.cands = found
+        renderChips()
+        await choose(found[0], false)
+    }
+    catch (e) { if (mine === state.token) setStatus("Search failed: " + e.message, true) }
+}
+
+// ------------------------------------------------------------ the song lists
+async function reshow() {
+    state.pv = (await viewPrefs())[state.media.id] || {}
+}
+function songCard(t, kind) {
+    const anime = titleOf(state.media)
+    const key = songKey(t)
+    const acts = h("div", { class: "acts" }, [
+        h("a", { href: songLink(t, anime, state.settings.keepAnime), target: "_blank", rel: "noopener", text: "YouTube" }),
+        h("span", { class: "l", text: "Hide", onclick: () => hideSong(key) }),
+        h("span", { class: "l bad", text: "Report wrong", title: "Three different people reporting a song hides it for everybody", onclick: () => report(t) }),
+    ])
+    return h("div", { class: "song" }, [
+        h("div", { class: "top" }, [h("span", { class: "tag", text: t.label }), h("div", {}, [h("div", { class: "t", text: t.title }), t.artist ? h("div", { class: "a", text: t.artist }) : null])]),
+        t.src ? h("div", { class: "src", text: t.src }) : null,
+        acts,
+    ])
+}
+function renderLists() {
+    const box = $("lists"), sites = $("sites"), foot = $("foot")
+    box.textContent = ""; sites.textContent = ""; foot.textContent = ""
+    if (!state.media || !state.data) return
+    const pv = state.pv || {}
+    const v = shown(state.data, pv)
+    ;[["op", "Opening"], ["ed", "Ending"]].forEach((p) => {
+        const col = h("div", { class: "col" }, [h("h3", { text: p[1] + " (" + v[p[0]].length + ")" })])
+        if (!v[p[0]].length) col.appendChild(h("div", { class: "empty", text: "None listed." }))
+        v[p[0]].forEach((t) => col.appendChild(songCard(t, p[0])))
+        box.appendChild(col)
+    })
+    if (v.sites.length > 1) {
+        sites.appendChild(h("span", { text: "Songs from:" }))
+        sites.appendChild(h("button", { class: !v.pick ? "on" : "", text: "Best", onclick: () => pickSite("") }))
+        v.sites.forEach((k) => sites.appendChild(h("button", { class: v.pick === k ? "on" : "", text: SITE_NAME[k], onclick: () => pickSite(k) })))
+    }
+    if (v.hidden) foot.appendChild(h("button", { text: "Show the " + v.hidden + " hidden song" + (v.hidden > 1 ? "s" : ""), onclick: unhideAll }))
+    foot.appendChild(h("button", { text: "Search the song sites again", onclick: () => choose(state.media, true) }))
+    const rep = (state.data.report || []).map((r) => r.name + ": " + r.state).join("  |  ")
+    if (rep) foot.appendChild(h("div", { text: rep }))
+}
+function renderAll() {
+    reshow().then(() => {
+        renderChips()
+        renderLists()
+        const n = songCount(state.data)
+        if (!state.data || state.data.from === "none") setStatus("No songs found for " + titleOf(state.media) + ". Try another anime above, or search again.", true)
+        else {
+            const src = state.data.from === "db" ? "Found in the community database" : "Found on " + (state.data.win ? SITE_NAME[state.data.win] : "the song sites")
+            const sent = state.sent === "sent" ? ". Added to the community database." : state.sent === "already sent" ? ". Already in the community database." : state.sent && state.sent !== "nothing to send" ? ". " + state.sent : ""
+            setStatus(src + ": " + n + " songs" + (state.data.cached ? " (saved on this computer)" : "") + sent)
+        }
+    })
+}
+
+async function changed() {
+    await reshow()
+    renderLists()
+    // a list that changed (a song hidden) replaces the one this add-on sent before
+    if (state.data && state.data.from === "sites" && state.settings.autoSend) {
+        try { await sendMine(state.media, state.data, state.settings) } catch (e) {}
+    }
+}
+async function hideSong(key) {
+    const pv = (await viewPrefs())[state.media.id] || { hide: [], pick: "" }
+    const hide = (pv.hide || []).slice()
+    if (hide.indexOf(key) < 0) hide.push(key)
+    await setPref(state.media.id, { hide: hide })
+    await changed()
+}
+async function unhideAll() { await setPref(state.media.id, { hide: [] }); await changed() }
+async function pickSite(k) { await setPref(state.media.id, { pick: k }); await changed() }
+async function report(t) {
+    try {
+        await reportSong(state.media, t)
+        await hideSong(songKey(t))
+        setStatus("Reported \"" + t.title + "\" and hidden it for you.")
+    }
+    catch (e) { setStatus("Could not report: " + e.message, true) }
+}
+
+// ------------------------------------------------------------ settings
+const CHECKS = [
+    ["dbFirst", "Look in the community database first", "Usually faster. When it already has the songs, the song sites are not asked."],
+    ["alsoSites", "Also search the song sites when the database has the songs", "Compare the lists and choose the site with the \"Songs from\" buttons."],
+    ["anisongdb", "Search AnisongDB", ""],
+    ["mal", "Search MyAnimeList", ""],
+    ["autoSend", "Add songs found on the sites to the community database", "Your list replaces your older list for that anime. Other people's lists are never changed."],
+    ["autoPage", "Search by itself on AniList and MyAnimeList anime pages", "The number on the add-on icon is how many songs were found."],
+    ["keepAnime", "Keep the anime name in a song's YouTube search", ""],
+]
+async function renderSettings() {
+    const s = state.settings
+    const box = $("settingsView")
+    box.textContent = ""
+    const set = h("div", { class: "set" }, [h("h3", { text: "Songs" })])
+    CHECKS.forEach((c) => {
+        const cb = h("input", { type: "checkbox" })
+        cb.checked = !!s[c[0]]
+        cb.addEventListener("change", async () => { state.settings = await setSettings({ [c[0]]: cb.checked }) })
+        set.appendChild(h("label", {}, [cb, h("div", {}, [c[1], c[2] ? h("div", { class: "hint", text: c[2] }) : null])]))
+    })
+    set.appendChild(h("h3", { text: "Your name" }))
+    const name = h("input", { type: "text", placeholder: await whoAmI() })
+    name.value = s.name || ""
+    name.addEventListener("change", async () => { state.settings = await setSettings({ name: name.value.trim() }) })
+    set.appendChild(h("label", { class: "col" }, [h("div", { class: "hint", text: "Shown on the songs you send (empty = a random name made for this add-on)." }), name]))
+    set.appendChild(h("h3", { text: "My own short names" }))
+    const al = h("textarea", { placeholder: "tensura = Tensei shitara Slime Datta Ken\nsao = Sword Art Online" })
+    al.value = s.aliases || ""
+    al.addEventListener("change", async () => { state.settings = await setSettings({ aliases: al.value }) })
+    set.appendChild(h("label", { class: "col" }, [h("div", { class: "hint", text: "One per line: short name = full name. Short names made from the initials and the AniList synonyms already work by themselves." }), al]))
+    set.appendChild(h("h3", { text: "Saved on this computer" }))
+    set.appendChild(h("button", { text: "Forget the saved song results", onclick: async () => {
+        const all = await chrome.storage.local.get(null)
+        const keys = Object.keys(all).filter((k) => k.indexOf("songs-") === 0)
+        await chrome.storage.local.remove(keys)
+        await chrome.storage.local.remove("sent")
+        setStatus("Saved results forgotten (" + keys.length + "). The next search asks the sources again.")
+    } }))
+    set.appendChild(h("div", { style: "height:.6rem" }))
+    set.appendChild(h("button", { text: "Send every list again", onclick: async () => { await chrome.storage.local.remove("sent"); setStatus("Done: lists are sent again the next time you search them.") } }))
+    box.appendChild(set)
+}
+let inSettings = false
+function toggleSettings() {
+    inSettings = !inSettings
+    $("settingsView").hidden = !inSettings
+    $("songsView").hidden = inSettings
+    $("gear").textContent = inSettings ? "Back" : "Settings"
+    if (inSettings) renderSettings()
+}
+
+// ------------------------------------------------------------ start
+async function pageTitles(tab) {
+    try {
+        const res = await chrome.scripting.executeScript({
+            target: { tabId: tab.id },
+            func: () => {
+                const og = document.querySelector("meta[property=\"og:title\"]")
+                const h1 = document.querySelector("h1")
+                return [og && og.content, h1 && h1.textContent, document.title]
+            },
+        })
+        return (res && res[0] && res[0].result) || []
+    }
+    catch (e) { return [] }
+}
+async function start() {
+    state.settings = await getSettings()
+    $("gear").addEventListener("click", toggleSettings)
+    $("searchForm").addEventListener("submit", (e) => { e.preventDefault(); const q = $("q").value.trim(); if (q) search(q) })
+    let tab = null
+    try { tab = (await chrome.tabs.query({ active: true, currentWindow: true }))[0] } catch (e) {}
+    const info = tab && fromUrl(tab.url)
+    if (info) {
+        setStatus("Reading the anime from this page...")
+        try {
+            const m = await animeById(info.anilist, info.mal)
+            if (m) { state.cands = [m]; renderChips(); await choose(m, false); return }
+        }
+        catch (e) { setStatus("Could not read the anime from this page: " + e.message, true) }
+    }
+    if (tab && tab.id !== undefined && /^https?:/i.test(tab.url || "")) {
+        const titles = []
+        ;(await pageTitles(tab)).forEach((t) => titleFromPage(t).forEach((x) => { if (titles.indexOf(x) < 0) titles.push(x) }))
+        if (titles.length) {
+            $("q").value = titles[0]
+            setStatus("This page is not AniList or MyAnimeList: guessing the anime from its title. Pick the right one below.")
+            await search(titles[0])
+            return
+        }
+    }
+    renderChips()
+    setStatus("Open an anime page, or type an anime name below.")
+    $("q").focus()
+}
+start().catch((e) => setStatus("Something went wrong: " + e.message, true))
