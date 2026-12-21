@@ -130,3 +130,9 @@ begin
   delete from public.song_hidden where anilist_id = a and song_key = k;
 end $$;
 revoke all on function public.purge_song(bigint, text) from public, anon;
+
+-- ------------------------------------------------------------------
+-- Browser add-on "What song is this?": find an anime by one of its songs.
+-- A searchable text copy of every saved song list.
+-- ------------------------------------------------------------------
+alter table public.song_lists add column if not exists songs_text text generated always as (lower(themes::text)) stored;

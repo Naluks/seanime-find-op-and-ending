@@ -2,6 +2,7 @@ import {
     getSettings, setSettings, DEFAULTS, fromUrl, titleFromPage, animeById, searchAnime, lookup, getSongs, shown, viewPrefs, setPref,
     songLink, songCount, songKey, titleOf, reportSong, sendMine, SITE_NAME, remember, whoAmI, load, save,
 } from "./lib.js"
+import { recordTab, recognize, findAnime } from "./listen.js"
 
 const $ = (id) => document.getElementById(id)
 // building the page with text nodes only: song names come from the internet and are never put in as HTML
@@ -155,6 +156,55 @@ async function report(t) {
     catch (e) { setStatus("Could not report: " + e.message, true) }
 }
 
+// ------------------------------------------------------------ what song is this?
+let listening = false
+function readyToListen(s) {
+    if (s.recognizer === "acr") return !!(s.acrHost && s.acrKey && s.acrSecret)
+    return !!s.auddToken
+}
+async function listen() {
+    const box = $("listen")
+    box.hidden = false
+    if (listening) return
+    const s = state.settings
+    box.textContent = ""
+    if (!readyToListen(s)) {
+        box.appendChild(h("h3", { text: "What song is this?" }))
+        box.appendChild(h("div", { class: "empty", text: "To name a song the add-on needs your own " + (s.recognizer === "acr" ? "ACRCloud project" : "AudD token") + ". Open Settings, paste it in the \"Song recognition\" box, then try again." }))
+        box.appendChild(h("button", { text: "Open Settings", onclick: () => { box.hidden = true; if (!inSettings) toggleSettings() } }))
+        return
+    }
+    listening = true
+    const line = h("div", { class: "heard", text: "" })
+    box.appendChild(h("h3", { text: "What song is this?" }))
+    box.appendChild(line)
+    const result = h("div", {})
+    box.appendChild(result)
+    const secs = Math.max(5, Math.min(20, Number(s.listenSeconds) || 10))
+    try {
+        line.textContent = "Starting to listen to this tab..."
+        const wav = await recordTab(secs, (left) => { line.textContent = "Listening to this tab... " + left + " s (keep this window open)" })
+        line.textContent = "Naming the song with " + (s.recognizer === "acr" ? "ACRCloud" : "AudD") + "..."
+        const heard = await recognize(wav, s)
+        if (!heard) { line.textContent = "The recognizer could not name this song. Try again when the music is clearer."; listening = false; return }
+        line.textContent = "Heard: " + heard.title + (heard.artist ? " - " + heard.artist : "") + "  (" + heard.by + ")"
+        result.appendChild(h("div", { class: "empty", text: "Looking for the anime..." }))
+        const found = await findAnime(heard, s)
+        result.textContent = ""
+        if (!found.length) {
+            result.appendChild(h("div", { class: "empty", text: "No anime found with this song in your database or AnisongDB. It may be from a game, a show not listed yet, or not anime music." }))
+        }
+        found.forEach((f) => {
+            const t = f.media.title || {}
+            const nm = h("div", { class: "nm", text: titleOf(f.media) + (f.media.year ? " (" + f.media.year + ")" : ""), title: "Show the songs of this anime", onclick: () => { state.cands = found.map((x) => x.media); renderChips(); choose(f.media, false) } })
+            const hits = f.hits.map((x) => h("div", { class: "hit" }, [h("b", { text: x.label }), " (" + x.source + ")"]))
+            result.appendChild(h("div", { class: "match" }, [nm].concat(hits)))
+        })
+    }
+    catch (e) { line.textContent = "Could not listen: " + e.message }
+    listening = false
+}
+
 // ------------------------------------------------------------ settings
 const CHECKS = [
     ["dbFirst", "Look in the community database first", "Usually faster. When it already has the songs, the song sites are not asked."],
@@ -176,6 +226,29 @@ async function renderSettings() {
         cb.addEventListener("change", async () => { state.settings = await setSettings({ [c[0]]: cb.checked }) })
         set.appendChild(h("label", {}, [cb, h("div", {}, [c[1], c[2] ? h("div", { class: "hint", text: c[2] }) : null])]))
     })
+    set.appendChild(h("h3", { text: "Song recognition (What song is this?)" }))
+    const rec = h("select", {}, [h("option", { value: "audd", text: "AudD" }), h("option", { value: "acr", text: "ACRCloud" })])
+    rec.value = s.recognizer === "acr" ? "acr" : "audd"
+    const field = (key, label, ph) => {
+        const i = h("input", { type: "text", placeholder: ph })
+        i.value = s[key] || ""
+        i.addEventListener("change", async () => { state.settings = await setSettings({ [key]: i.value.trim() }) })
+        return h("label", { class: "col" }, [h("div", { class: "hint", text: label }), i])
+    }
+    const keys = h("div", {})
+    const drawKeys = () => {
+        keys.textContent = ""
+        if (rec.value === "acr") { keys.appendChild(field("acrHost", "ACRCloud host (from your project, e.g. identify-eu-west-1.acrcloud.com)", "identify-eu-west-1.acrcloud.com")); keys.appendChild(field("acrKey", "ACRCloud access key", "")); keys.appendChild(field("acrSecret", "ACRCloud access secret", "")) }
+        else keys.appendChild(field("auddToken", "AudD API token (free account at audd.io)", ""))
+    }
+    rec.addEventListener("change", async () => { state.settings = await setSettings({ recognizer: rec.value }); drawKeys() })
+    drawKeys()
+    set.appendChild(h("label", { class: "col" }, [h("div", { class: "hint", text: "Which service names the song. Each person uses their own key. The key stays in this browser only and is sent only to that service." }), rec]))
+    set.appendChild(keys)
+    const secsIn = h("input", { type: "text", placeholder: "10" })
+    secsIn.value = String(s.listenSeconds || 10)
+    secsIn.addEventListener("change", async () => { state.settings = await setSettings({ listenSeconds: Math.max(5, Math.min(20, Number(secsIn.value) || 10)) }) })
+    set.appendChild(h("label", { class: "col" }, [h("div", { class: "hint", text: "Seconds to listen (5 to 20)" }), secsIn]))
     set.appendChild(h("h3", { text: "Your name" }))
     const name = h("input", { type: "text", placeholder: await whoAmI() })
     name.value = s.name || ""
@@ -225,6 +298,7 @@ async function pageTitles(tab) {
 async function start() {
     state.settings = await getSettings()
     $("gear").addEventListener("click", toggleSettings)
+    $("listenBtn").addEventListener("click", () => { if (inSettings) toggleSettings(); listen() })
     $("searchForm").addEventListener("submit", (e) => { e.preventDefault(); const q = $("q").value.trim(); if (q) search(q) })
     let tab = null
     try { tab = (await chrome.tabs.query({ active: true, currentWindow: true }))[0] } catch (e) {}

@@ -38,3 +38,11 @@ main{padding:.8rem 1rem 1rem}
 .set .hint{color:var(--dim);font-size:12px}
 .set h3{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--dim);margin:1rem 0 .2rem}
 .set textarea{width:100%;min-height:4.5rem;resize:vertical}
+.listen{background:var(--card);border:1px solid var(--acc);border-radius:.7rem;padding:.7rem .8rem;margin-bottom:.8rem}
+.listen h3{margin:0 0 .3rem;font-size:13px}
+.heard{font-weight:600;margin:.3rem 0}
+.match{border-top:1px solid var(--line);padding:.5rem 0}
+.match .nm{font-weight:600;cursor:pointer;color:#8ab4ff}
+.match .hit{color:var(--dim);font-size:12px}
+.match .hit b{color:var(--txt)}
+.set select{padding:.4rem .5rem;border-radius:.5rem;border:1px solid var(--line);background:#16161d;color:inherit;font:inherit}

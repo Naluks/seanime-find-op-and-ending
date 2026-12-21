@@ -3,7 +3,7 @@
 
 export const SB_URL = "https://ycqkuszusmaivnjydocw.supabase.co"
 export const SB_KEY = "sb_publishable_qgKsIERc3IlS_i7fPerRdQ_Tn9JgsP2" // the public key: safe to ship, it can only do what the database rules allow
-export const VERSION = "1.0.0"
+export const VERSION = "1.1.0"
 
 export const clean = (s) => String(s === undefined || s === null ? "" : s)
 
@@ -17,6 +17,10 @@ export const DEFAULTS = {
     keepAnime: true,   // put the anime name in a song's YouTube search
     name: "",          // the name on songs you send (empty = a random one)
     aliases: "",       // your own short names, one per line: "tensura = Tensei shitara Slime Datta Ken"
+    recognizer: "audd", // "audd" or "acr": the service that names the song you listen to
+    auddToken: "",      // your own AudD token (kept only in this browser)
+    acrHost: "", acrKey: "", acrSecret: "", // your own ACRCloud project (kept only in this browser)
+    listenSeconds: 10,
 }
 
 // ------------------------------------------------------------ storage
@@ -69,7 +73,7 @@ async function getText(url, what) {
     if (!res.ok) throw new Error(what + " HTTP " + res.status)
     return res.text()
 }
-async function postJson(url, body, what) {
+export async function postJson(url, body, what) {
     const res = await fx(url, { method: "POST", headers: { "Content-Type": "application/json", "Accept": "application/json" }, body: JSON.stringify(body) }, 15000)
     if (!res.ok) throw new Error(what + " HTTP " + res.status)
     return res.json()
@@ -406,7 +410,7 @@ export function titleFromPage(title) {
 }
 
 // ------------------------------------------------------------ the songs
-async function fromMalPage(malId) {
+export async function fromMalPage(malId) {
     const html = await getText("https://myanimelist.net/anime/" + malId, "MyAnimeList")
     const a = parseMalPage(html), b = parseMalText(html), c = parseMalSpans(html)
     let best = a
