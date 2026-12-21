@@ -1957,7 +1957,7 @@ function init() {
                 + "var q=document.getElementById('q').value.toLowerCase();var h='';"
                 + "D.forEach(function(a){var hay=(a.title+' '+a.themes.map(function(t){return t.title+' '+t.artist}).join(' ')).toLowerCase();if(q&&hay.indexOf(q)<0)return;"
                 + "h+='<details data-id=\"'+a.id+'\"'+(open[a.id]?' open':'')+'><summary>'+esc(a.title)+' <small>'+a.themes.length+' songs, '+a.eps.length+' episodes</small></summary>';"
-                + "if(a.themes.length){h+='<h3>Songs</h3>';a.themes.forEach(function(t){h+='<div class=\"row\"><span class=\"tag\">'+esc(t.label)+'</span><span>'+esc(t.title)+(t.artist?' <span class=\"dim\">- '+esc(t.artist)+'</span>':'')+'</span>'+'<a href=\"#\" data-yt=\"'+esc(t.link||(\'https://www.youtube.com/results?search_query=\'+encodeURIComponent((S&&S.keepAnime===false?\'\':(a.short||a.title)+\' \')+t.title+(t.artist?\' - \'+t.artist:\'\'))))+'\">'+(t.link?'YouTube video':'Search on YouTube')+'</a>'+'<a href=\"#\" class=\"dim\" data-rmsong=\"'+a.id+'|'+esc(t.key)+'\" title=\"Remove this song from the database\">Remove</a>'+'</div>';});}"
+                + "if(a.themes.length){h+='<h3>Songs</h3>';a.themes.forEach(function(t){h+='<div class=\"row\"><span class=\"tag\">'+esc(t.label)+'</span><span>'+esc(t.title)+(t.artist?' <span class=\"dim\">- '+esc(t.artist)+'</span>':'')+'</span>'+'<a href=\"#\" data-yt=\"'+esc(t.link||(\'https://www.youtube.com/results?search_query=\'+encodeURIComponent((S&&S.keepAnime===false?\'\':(a.short||a.title)+\' \')+t.title+(t.artist?\' - \'+t.artist:\'\'))))+'\">'+(t.link?'YouTube video':'Search on YouTube')+'</a>'+'<a href=\"#\" class=\"dim\" data-rmsong=\"'+a.id+'|'+esc(t.label)+'|'+esc(t.key)+'\" title=\"Remove this song from the database\">Remove</a>'+'</div>';});}"
                 + "if(a.eps.length){h+='<details class=\"eps\" data-eps=\"'+a.id+'\"'+(openEps[a.id]?' open':'')+'><summary class=\"s2\">Skip times per episode <small>('+a.eps.length+')</small></summary>';a.eps.forEach(function(e){var p=[];if(e.op)p.push('OP '+mm(e.op.startTime)+' - '+mm(e.op.endTime));if(e.ed)p.push('ED '+mm(e.ed.startTime)+' - '+mm(e.ed.endTime));"
                 + "var src=(e.op||e.ed);h+='<div class=\"row\"><span class=\"tag\">Ep '+esc(e.n)+'</span><span>'+p.join('  |  ')+'</span><span class=\"dim\">'+esc(src.source)+' - contributed by '+esc(src.by)+' - '+when(src.at)+'</span></div>';});h+='</details>';}"
                 + "h+='<button data-rm=\"'+a.id+'\">Remove from database</button></details>';});"
@@ -2000,19 +2000,26 @@ function init() {
         wv.channel.on("sdb:refreshall", () => { refreshAll() })
         wv.channel.on("sdb:rmsong", (p) => {
             const v = clean(p && p.v)
-            const cut = v.indexOf("|")
-            const id = Number(v.slice(0, cut))
-            const key = v.slice(cut + 1)
-            if (cut < 0 || !id || !key) return
+            // "<anime id>|<label, like ED 1>|<song key>"
+            const parts = v.split("|")
+            const id = Number(parts[0])
+            const label = parts.length >= 3 ? parts[1] : ""
+            const key = parts.length >= 3 ? parts.slice(2).join("|") : parts.slice(1).join("|")
+            if (parts.length < 2 || !id || !key) return
             const d = dbRead()
             const a = d.anime[String(id)]
             if (!a || !a.themes) return
             // remove only the copy that was clicked: a repeated song keeps its other copy
+            // the label says which list (OP n or ED n): an opening and an ending can be the same song
+            const kinds = /^ED/i.test(label) ? ["ed"] : /^OP/i.test(label) ? ["op"] : ["op", "ed"]
             let done = false
             ;["op", "ed"].forEach((k) => {
                 const list = a.themes[k] || []
-                const at = done ? -1 : list.findIndex((t) => songKey(t) === key)
-                if (at >= 0) { list.splice(at, 1); done = true }
+                if (!done && kinds.indexOf(k) >= 0) {
+                    let at = list.findIndex((t) => songKey(t) === key && clean(t.label) === label)
+                    if (at < 0) at = list.findIndex((t) => songKey(t) === key)
+                    if (at >= 0) { list.splice(at, 1); done = true }
+                }
                 a.themes[k] = list
             })
             dbWrite(d)
