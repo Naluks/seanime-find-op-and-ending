@@ -1715,15 +1715,17 @@ function init() {
             if (!res.ok) throw new Error(what + " HTTP " + res.status + " " + clean(res.text()).slice(0, 120))
             return res.json()
         }
-        async function sbPost(table, rows, conflict) {
+        async function sbPost(table, rows, conflict, merge) {
             const res = await timed(ctx.fetch(SB_URL + "/rest/v1/" + table + "?on_conflict=" + conflict, {
                 method: "POST",
-                headers: sbHeaders({ "Content-Type": "application/json", "Prefer": "resolution=ignore-duplicates,return=minimal" }),
+                headers: sbHeaders({ "Content-Type": "application/json", "Prefer": (merge ? "resolution=merge-duplicates" : "resolution=ignore-duplicates") + ",return=minimal" }),
                 body: JSON.stringify(rows), timeout: 25, noCloudflareBypass: true,
             }), 30000, "Community database")
             if (!res.ok) { const e = new Error("HTTP " + res.status + " " + clean(res.text()).slice(0, 160)); e.status = res.status; throw e }
         }
         const sentKey = (id, ep, kind) => id + ":" + ep + ":" + kind
+        // what a song list looks like to the database: when it changes (a song removed or added) the list is sent again
+        const themesSig = (th) => JSON.stringify([((th && th.op) || []).map(songKey), ((th && th.ed) || []).map(songKey)])
         // what this computer has that was not sent yet (times found online by AniSkip are left out: everybody can get those)
         function collectUnsent() {
             const d = dbRead()
@@ -1745,23 +1747,23 @@ function init() {
                     })
                 })
                 const th = a.themes || { op: [], ed: [] }
-                if ((th.op && th.op.length || th.ed && th.ed.length) && !sent["songs:" + id] && JSON.stringify(th).length < 19000) {
+                if ((th.op && th.op.length || th.ed && th.ed.length) && sent["songs:" + id] !== themesSig(th) && JSON.stringify(th).length < 19000) {
                     songs.push({ anilist_id: Number(id), mal_id: Number(a.malId) || null, title: clean(a.title).slice(0, 200), themes: { op: th.op || [], ed: th.ed || [] }, by_name: contributor().slice(0, 40) })
                 }
             })
             return { rows: rows, songs: songs, marks: marks2 }
         }
-        async function sendBatches(table, rows, conflict, onDone) {
+        async function sendBatches(table, rows, conflict, onDone, merge, markBad) {
             // all at once in pieces; when a piece is refused, one by one so a single bad row does not block the rest
             let ok = 0, bad = 0
             for (let i = 0; i < rows.length; i += 100) {
                 const part = rows.slice(i, i + 100)
-                try { await sbPost(table, part, conflict); part.forEach((r) => onDone(r)); ok += part.length }
+                try { await sbPost(table, part, conflict, merge); part.forEach((r) => onDone(r)); ok += part.length }
                 catch (e) {
                     if (!(e.status >= 400 && e.status < 500)) throw e
                     for (const r of part) {
-                        try { await sbPost(table, [r], conflict); onDone(r); ok++ }
-                        catch (e2) { if (e2.status >= 400 && e2.status < 500) { bad++; onDone(r) } else throw e2 }
+                        try { await sbPost(table, [r], conflict, merge); onDone(r); ok++ }
+                        catch (e2) { if (e2.status >= 400 && e2.status < 500) { bad++; if (markBad !== false) onDone(r) } else throw e2 }
                     }
                 }
             }
@@ -1787,10 +1789,10 @@ function init() {
                     const hasLists = await sbGet("song_lists?select=anilist_id&limit=1", "Community songs").then(() => true, (e) => !/HTTP 404/.test(clean(e && e.message)))
                     if (!hasLists) { songTable = "songs"; songConflict = "anilist_id" }
                 }
-                const b = await sendBatches(songTable, c.songs, songConflict, (r) => { sent["songs:" + r.anilist_id] = 1 })
+                const b = await sendBatches(songTable, c.songs, songConflict, (r) => { sent["songs:" + r.anilist_id] = themesSig(r.themes) }, songTable === "song_lists", false)
                 writeStore("sent", sent)
                 share.lastSend = Date.now()
-                shareMsg("Sent " + a.ok + " skip times and " + b.ok + " song lists" + (a.bad + b.bad ? " (" + (a.bad + b.bad) + " refused by the database and skipped)" : "") + ".")
+                shareMsg("Sent " + a.ok + " skip times and " + b.ok + " song lists" + (a.bad + b.bad ? " (" + (a.bad + b.bad) + " refused by the database" + (b.bad ? ": run the newest supabase-setup.sql in Supabase so changed song lists can be updated" : "") + ")" : "") + ".")
                 }
             }
             catch (e) { shareMsg("Could not send: " + clean(e && e.message ? e.message : e).slice(0, 200)) }
@@ -2005,12 +2007,22 @@ function init() {
             const d = dbRead()
             const a = d.anime[String(id)]
             if (!a || !a.themes) return
-            ;["op", "ed"].forEach((k) => { a.themes[k] = (a.themes[k] || []).filter((t) => songKey(t) !== key) })
+            // remove only the copy that was clicked: a repeated song keeps its other copy
+            let done = false
+            ;["op", "ed"].forEach((k) => {
+                const list = a.themes[k] || []
+                const at = done ? -1 : list.findIndex((t) => songKey(t) === key)
+                if (at >= 0) { list.splice(at, 1); done = true }
+                a.themes[k] = list
+            })
             dbWrite(d)
-            const pv = viewPrefs[id] = viewPrefs[id] || { hide: [], pick: "" }
-            pv.hide = pv.hide || []
-            if (pv.hide.indexOf(key) < 0) pv.hide.push(key)
-            saveView()
+            const left = (a.themes.op || []).concat(a.themes.ed || []).some((t) => songKey(t) === key)
+            if (!left) {
+                const pv = viewPrefs[id] = viewPrefs[id] || { hide: [], pick: "" }
+                pv.hide = pv.hide || []
+                if (pv.hide.indexOf(key) < 0) pv.hide.push(key)
+                saveView()
+            }
             if (states[id]) { bump(); scheduleBar(0, true) }
         })
         wv.channel.on("sdb:remove", (p) => {

@@ -1,5 +1,6 @@
 -- Run this once in the Supabase SQL editor (Project -> SQL Editor -> New query -> paste -> Run).
 -- It adds the two tables behind "majority wins" for songs and "Report wrong" on the website.
+-- Song lists can be updated (so a list you fixed replaces the old one).
 -- Safe to run again: it only creates what is missing.
 
 create table if not exists public.song_lists (
@@ -25,14 +26,16 @@ alter table public.song_reports enable row level security;
 
 drop policy if exists "read song_lists"   on public.song_lists;
 drop policy if exists "add song_lists"    on public.song_lists;
+drop policy if exists "change song_lists" on public.song_lists;
 drop policy if exists "read song_reports" on public.song_reports;
 drop policy if exists "add song_reports"  on public.song_reports;
 
 create policy "read song_lists"   on public.song_lists   for select to anon using (true);
 create policy "add song_lists"    on public.song_lists   for insert to anon with check (jsonb_typeof(themes) = 'object' and length(themes::text) < 20000);
+create policy "change song_lists" on public.song_lists for update to anon using (true) with check (jsonb_typeof(themes) = 'object' and length(themes::text) < 20000);
 create policy "read song_reports" on public.song_reports for select to anon using (true);
 create policy "add song_reports"  on public.song_reports for insert to anon with check (length(song_key) < 200 and length(reporter) < 80);
 
 grant usage on schema public to anon;
-grant select, insert on public.song_lists   to anon;
+grant select, insert, update on public.song_lists   to anon;
 grant select, insert on public.song_reports to anon;
