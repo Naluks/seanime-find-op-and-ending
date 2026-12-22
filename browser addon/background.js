@@ -1,5 +1,6 @@
 // Runs by itself when an AniList or MyAnimeList anime page is open: finds the songs and adds them to the community database.
 import { getSettings, fromUrl, animeById, lookup, songCount } from "./lib.js"
+const chrome = globalThis.browser || globalThis.chrome // Firefox calls it "browser" (promises); Chrome and Brave use "chrome"
 
 const handled = {}
 

@@ -24,15 +24,20 @@ jobs:
           rm -rf build && mkdir -p build/seanime-songs-addon
           cp -r "browser addon"/. build/seanime-songs-addon/
           (cd build && zip -qr ../browser-addon.zip seanime-songs-addon)
+          # the Firefox build: same files, the Firefox manifest, no Chrome-only manifest left over
+          rm -rf buildff && mkdir -p buildff/seanime-songs-addon-firefox
+          cp -r "browser addon"/. buildff/seanime-songs-addon-firefox/
+          mv buildff/seanime-songs-addon-firefox/manifest.firefox.json buildff/seanime-songs-addon-firefox/manifest.json
+          (cd buildff && zip -qr ../browser-addon-firefox.zip seanime-songs-addon-firefox)
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="addon-v$VERSION"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" browser-addon.zip --clobber
+            gh release upload "$TAG" browser-addon.zip browser-addon-firefox.zip --clobber
             gh release edit "$TAG" --latest
           else
-            gh release create "$TAG" browser-addon.zip --title "Seanime Songs browser add-on $VERSION" \
-              --notes "Download **browser-addon.zip**, extract it, then in your browser open the extensions page, turn on Developer mode and choose **Load unpacked** on the extracted folder." --latest
+            gh release create "$TAG" browser-addon.zip browser-addon-firefox.zip --title "Seanime Songs browser add-on $VERSION" \
+              --notes "Chrome, Brave, Edge: download **browser-addon.zip**, extract it, open the extensions page, turn on Developer mode and choose **Load unpacked** on the extracted folder. Firefox: download **browser-addon-firefox.zip**, extract it, open about:debugging, This Firefox, Load Temporary Add-on, and pick manifest.json inside the folder." --latest
           fi

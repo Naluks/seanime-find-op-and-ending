@@ -1,8 +1,10 @@
 import {
     getSettings, setSettings, DEFAULTS, fromUrl, titleFromPage, animeById, searchAnime, lookup, getSongs, shown, viewPrefs, setPref,
     songLink, songCount, songKey, titleOf, displayTitle, cleanSong, epsText, reportSong, sendMine, SITE_NAME, remember, whoAmI, load, save,
+    episodeFromText, inRanges, clock, skipTimes,
 } from "./lib.js"
 import { recordTab, recognize, findAnime, searchSongs } from "./listen.js"
+const chrome = globalThis.browser || globalThis.chrome // Firefox calls it "browser" (promises); Chrome and Brave use "chrome"
 
 const $ = (id) => document.getElementById(id)
 // building the page with text nodes only: song names come from the internet and are never put in as HTML
@@ -19,7 +21,7 @@ function h(tag, props, kids) {
 }
 
 const nameOf = (m) => displayTitle(m, state.settings && state.settings.titleLang)
-const state = { settings: null, media: null, cands: [], data: null, sent: "", busy: false, msg: "", err: false, token: 0 }
+const state = { episode: 0, skip: null, settings: null, media: null, cands: [], data: null, sent: "", busy: false, msg: "", err: false, token: 0 }
 
 function setStatus(text, err) {
     state.msg = text
@@ -123,7 +125,7 @@ function songCard(t, kind) {
         h("span", { class: "l", text: "Hide", onclick: () => hideSong(key) }),
         h("span", { class: "l bad", text: "Report wrong", title: "Three different people reporting a song hides it for everybody", onclick: () => report(t) }),
     ])
-    return h("div", { class: "song" }, [
+    return h("div", { class: "song" + (inRanges(t, state.episode) ? " now" : "") }, [
         h("div", { class: "top" }, [h("span", { class: "tag", text: t.label }), h("div", {}, [h("div", { class: "t", text: t.title }), t.artist ? h("div", { class: "a", text: t.artist }) : null])]),
         state.settings.showEps && epsText(t) ? h("div", { class: "eps acts", text: epsText(t) }) : null,
         t.src ? h("div", { class: "src acts", text: t.src }) : null,
@@ -145,6 +147,7 @@ function renderLists() {
         v[p[0]].forEach((t) => col.appendChild(songCard(t, p[0])))
         box.appendChild(col)
     })
+    renderEpisode(v)
     if (v.sites.length > 1) {
         sites.appendChild(h("span", { text: "Songs from:" }))
         sites.appendChild(h("button", { class: !v.pick ? "on" : "", text: "Best", onclick: () => pickSite("") }))
@@ -155,10 +158,46 @@ function renderLists() {
     const rep = (state.data.report || []).map((r) => r.name + ": " + r.state).join("  |  ")
     if (rep) foot.appendChild(h("div", { text: rep }))
 }
+// the episode line: which songs play in it, and its skip times
+let skipTok = 0
+function renderEpisode(v) {
+    const bar = $("epbar"), info = $("epinfo")
+    bar.hidden = !state.media
+    info.textContent = ""
+    if (!state.media || !(state.episode > 0)) return
+    if (!v) v = shown(state.data, state.pv || {}, { edSame: state.settings.hideEdSame })
+    const all = [].concat(v.op, v.ed)
+    const now = all.filter((t) => inRanges(t, state.episode))
+    const parts = []
+    if (now.length) parts.push("Songs in this episode: " + now.map((t) => t.label + " " + t.title).join(", "))
+    else if (all.length && !all.some((t) => t.ranges && t.ranges.length)) parts.push("This list does not say which episodes the songs play in.")
+    else if (all.length) parts.push("No listed song is marked for this episode.")
+    if (parts.length) info.appendChild(h("span", { text: parts.join("  ") }))
+    const sk = state.skip
+    if (sk === "loading") info.appendChild(h("span", { text: "Looking for skip times..." }))
+    else if (sk) {
+        const bits = []
+        ;[["op", "OP"], ["ed", "ED"]].forEach((k) => { if (sk[k[0]]) bits.push(k[1] + " " + clock(sk[k[0]].startTime) + " - " + clock(sk[k[0]].endTime) + " (" + sk.from[k[0]] + ")") })
+        info.appendChild(h("span", { class: "skips", text: bits.length ? "Skip times: " + bits.join("  |  ") : "No skip times found for this episode." }))
+    }
+}
+async function refreshSkip() {
+    const mine = ++skipTok
+    state.skip = null
+    if (!state.media || !(state.episode > 0)) { renderEpisode(); return }
+    state.skip = "loading"
+    renderEpisode()
+    let r = null
+    try { r = await skipTimes(state.media, state.episode) } catch (e) { r = null }
+    if (mine !== skipTok) return
+    state.skip = r
+    renderEpisode()
+}
 function renderAll() {
     reshow().then(() => {
         renderChips()
         renderLists()
+        refreshSkip()
         const n = songCount(state.data)
         if (!state.data || state.data.from === "none") setStatus("No songs found for " + nameOf(state.media) + ". Try another anime above, or search again.", true)
         else {
@@ -344,6 +383,26 @@ async function pageTitles(tab) {
 async function start() {
     state.settings = await getSettings()
     $("gear").addEventListener("click", toggleSettings)
+    // Firefox does not give an add-on access to websites when it is installed: ask once
+    try {
+        const origins = (chrome.runtime.getManifest().host_permissions || [])
+        if (origins.length && !(await chrome.permissions.contains({ origins: origins }))) {
+            $("perm").hidden = false
+            $("permBtn").addEventListener("click", async () => { try { if (await chrome.permissions.request({ origins: origins })) location.reload() } catch (e) {} })
+        }
+    }
+    catch (e) {}
+    // listening to a tab's sound only exists in Chrome, Brave and Edge
+    if (!chrome.tabCapture) $("listenBtn").hidden = true
+    let epTimer = null
+    $("ep").addEventListener("input", () => {
+        clearTimeout(epTimer)
+        epTimer = setTimeout(() => {
+            const n = Math.floor(Number($("ep").value))
+            state.episode = n > 0 && n < 10000 ? n : 0
+            if (state.media && state.data) { renderLists(); refreshSkip() }
+        }, 350)
+    })
     const mode = $("mode")
     mode.value = state.settings.searchMode || "anime"
     mode.addEventListener("change", async () => {
@@ -356,6 +415,11 @@ async function start() {
     let tab = null
     try { tab = (await chrome.tabs.query({ active: true, currentWindow: true }))[0] } catch (e) {}
     const info = tab && fromUrl(tab.url)
+    // watching sites say the episode in their address or title: use it
+    if (tab) {
+        const n = episodeFromText(tab.url, tab.title)
+        if (n) { state.episode = n; $("ep").value = String(n) }
+    }
     if (info) {
         setStatus("Reading the anime from this page...")
         try {
@@ -366,7 +430,9 @@ async function start() {
     }
     if (tab && tab.id !== undefined && /^https?:/i.test(tab.url || "")) {
         const titles = []
-        ;(await pageTitles(tab)).forEach((t) => titleFromPage(t).forEach((x) => { if (titles.indexOf(x) < 0) titles.push(x) }))
+        const raw = await pageTitles(tab)
+        if (!state.episode) { const n = episodeFromText.apply(null, raw); if (n) { state.episode = n; $("ep").value = String(n) } }
+        raw.forEach((t) => titleFromPage(t).forEach((x) => { if (titles.indexOf(x) < 0) titles.push(x) }))
         if (titles.length) {
             $("q").value = titles[0]
             setStatus("This page is not AniList or MyAnimeList: guessing the anime from its title. Pick the right one below.")

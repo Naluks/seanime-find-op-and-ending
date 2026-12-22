@@ -1,6 +1,7 @@
 // "What song is this?": listens to the audio of the current tab, names the song with the recognizer you set up
 // (AudD or ACRCloud, each with your own key) and finds which anime it is from and which opening or ending it is.
 import { clean, fx, sbGet, postJson, fromMalPage, animeById, titleOf, songKey, norm, SITE_NAME } from "./lib.js"
+const chrome = globalThis.browser || globalThis.chrome // Firefox calls it "browser" (promises); Chrome and Brave use "chrome"
 
 // ------------------------------------------------------------ listening
 export function encodeWav(samples, rate) {

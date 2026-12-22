@@ -2,9 +2,11 @@
 
 **Website: https://naluks.github.io/seanime-find-op-and-ending/** | **Plugin: [Find OP and END](https://github.com/Naluks/seanime-find-op-and-ending)**
 
-A browser extension for **Chrome, Brave and Edge** (Manifest V3). Open an anime page and click its icon: it shows the **openings and endings** of that anime with a **YouTube link** for each song, and **adds the songs it finds to the community database** that the Find OP and END plugin for Seanime uses.
+A browser extension for **Chrome, Brave and Edge** (Manifest V3), with a **Firefox** build. Open an anime page and click its icon: it shows the **openings and endings** of that anime with a **YouTube link** for each song, and **adds the songs it finds to the community database** that the Find OP and END plugin for Seanime uses.
 
 **[⬇ Download the add-on (zip)](https://github.com/Naluks/seanime-find-op-and-ending/releases/latest/download/browser-addon.zip)** | [All releases](https://github.com/Naluks/seanime-find-op-and-ending/releases/latest)
+
+**[⬇ Firefox build (zip)](https://github.com/Naluks/seanime-find-op-and-ending/releases/latest/download/browser-addon-firefox.zip)**
 
 Extract the zip, then see *Install* below.
 
@@ -19,6 +21,7 @@ Extract the zip, then see *Install* below.
 - Text MyAnimeList adds after an artist ("(eps 4,6,8) More Videos ...") is removed; the artist name is kept whole.
 - **Hide** a song for yourself (the rest renumbers). **Report wrong** sends a report: when 3 different people report a song, it is hidden for everybody.
 - **Automatic on AniList and MyAnimeList pages:** the number on the icon is how many songs were found.
+- **Episode box:** type an episode number (it is filled in by itself when a watching site, or an AniList / MyAnimeList address, says "Episode 5"). The songs that play in that episode are highlighted, and the skip times of that episode are shown: **AniSkip** first, then what people sent to the community database. Songs only get highlighted where the source lists their episodes (many anime have no episode information; the add-on says so).
 - **What song is this?** button: listens to the audio of the current tab for 10 seconds (5 to 20 in Settings), names the song with **AudD** or **ACRCloud**, then tells you the **anime and which OP or ED** it is. It looks in your community database first, then AnisongDB, then asks MyAnimeList to confirm the number (MyAnimeList has no song search, so it only confirms). Click the anime's name to open its song list. The tab keeps playing out loud while it listens; keep the add-on window open until it finishes.
 - Settings from the plugin that apply here: which sites to search, community database first, send automatically, keep the anime name in the YouTube search, your name on sent songs.
 
@@ -31,6 +34,14 @@ Extract the zip, then see *Install* below.
 5. Pin the extension (puzzle icon) so its icon is always visible.
 
 After an update, press the reload arrow on the extension's card.
+
+## Install (Firefox)
+
+1. Download the Firefox zip above and extract it.
+2. In Firefox open `about:debugging`, choose **This Firefox**, then **Load Temporary Add-on** and pick `manifest.json` inside the extracted folder.
+3. Click the add-on icon. Firefox asks for permission to read AniList, MyAnimeList, AnisongDB and the community database: press **Allow**.
+
+Good to know: Firefox only keeps an unsigned add-on until it is closed, so repeat step 2 after a restart (Firefox Developer Edition and Nightly can keep it by turning `xpinstall.signatures.required` off). The **What song is this?** button is not in the Firefox build, because Firefox cannot listen to a tab's sound. Everything else is the same.
 
 ## Permissions
 
@@ -59,6 +70,8 @@ Each person uses their own key, so nothing secret is in this public code. In Set
 - The AnisongDB and MyAnimeList readers are the ones from the plugin; the add-on was tested with the sites' answers copied by hand, not with the live sites. Song recognition was tested with a fake audio tone and fake recognizer answers; the real AudD and ACRCloud were not called.
 
 ## Changelog
+
+- **1.3.0** - Firefox build (manifest.firefox.json, built into its own zip). New episode box: highlights the songs that play in the episode and shows its skip times (AniSkip, then the community database); the episode is read from the page address or title.
 
 - **1.2.0** - New calmer design (the old one is saved in `backups/addon-design-v1.1.0` in the repo). Search by song, artist or both. Anime name links to AniList. Names in English, romaji or Japanese letters. Options: show episodes, hide an ending that is the same song as an opening. Artist names no longer carry MyAnimeList's extra text.
 - **1.1.0** - What song is this? button.

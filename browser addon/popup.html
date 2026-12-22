@@ -10,6 +10,7 @@
   <span class="brand">Seanime Songs</span>
   <span class="hbtns"><button id="listenBtn" title="Listen to the song playing in this tab">What song is this?</button> <button id="gear" title="Settings">Settings</button></span>
 </header>
+<div id="perm" class="perm" hidden><span>Firefox needs your permission to read AniList, MyAnimeList, AnisongDB and the community database.</span> <button id="permBtn">Allow</button></div>
 <main id="songsView">
   <section id="listen" class="listen" hidden></section>
   <section class="anime">
@@ -29,6 +30,7 @@
   <div id="status" class="status"></div>
   <section id="hits" class="hits" hidden></section>
   <h2 id="heading" class="heading" hidden></h2>
+  <div id="epbar" class="epbar" hidden><label>Episode <input id="ep" type="number" min="1" max="9999" placeholder="any"></label><span id="epinfo"></span></div>
   <div id="sites" class="sites"></div>
   <section id="lists" class="cols"></section>
   <div id="foot" class="foot"></div>

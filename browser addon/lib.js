@@ -1,9 +1,10 @@
 // Seanime Songs: shared code of the browser add-on (popup + background).
 // The song reading (MyAnimeList, AnisongDB, majority vote) is the same code as the Find OP and END plugin for Seanime.
+const chrome = globalThis.browser || globalThis.chrome // Firefox calls it "browser" (promises); Chrome and Brave use "chrome"
 
 export const SB_URL = "https://ycqkuszusmaivnjydocw.supabase.co"
 export const SB_KEY = "sb_publishable_qgKsIERc3IlS_i7fPerRdQ_Tn9JgsP2" // the public key: safe to ship, it can only do what the database rules allow
-export const VERSION = "1.2.0"
+export const VERSION = "1.3.0"
 
 export const clean = (s) => String(s === undefined || s === null ? "" : s)
 
@@ -645,4 +646,62 @@ export async function lookup(media, settings, force) {
         try { sent = await sendMine(media, data, settings) } catch (e) { sent = "could not send: " + clean(e.message).slice(0, 120) }
     }
     return { data: data, sent: sent }
+}
+
+
+// ------------------------------------------------------------ episodes: which song plays when, and where to skip
+// the episode number a page talks about: "Episode 5", "Ep. 5", "?ep=5", "/episode/5", "-episode-5"; 0 when none is found
+export function episodeFromText() {
+    for (let i = 0; i < arguments.length; i++) {
+        const t = clean(arguments[i])
+        if (!t) continue
+        const m = t.match(/[?&](?:ep|episode)=(\d{1,4})\b/i) || t.match(/\bepisode[\s_\/-]*(\d{1,4})\b/i) || t.match(/\bep\.?[\s_-]*(\d{1,4})\b/i)
+        if (m && Number(m[1]) > 0) return Number(m[1])
+    }
+    return 0
+}
+export const inRanges = (t, ep) => ep > 0 && (t.ranges || []).some((r) => ep >= r[0] && ep <= r[1])
+export const clock = (sec) => { const x = Math.round(Number(sec) || 0); return Math.floor(x / 60) + ":" + ("0" + (x % 60)).slice(-2) }
+
+const skipCache = {}
+// opening and ending times of one episode: AniSkip first, then what people sent to the community database
+export async function skipTimes(media, ep) {
+    const key = media.id + ":" + ep
+    if (skipCache[key]) return skipCache[key]
+    const out = { op: null, ed: null, from: {} }
+    if (Number(media.idMal) > 0) {
+        try {
+            const res = await fx("https://api.aniskip.com/v2/skip-times/" + Number(media.idMal) + "/" + ep + "?types=op&types=ed&episodeLength=0", { headers: { "Accept": "application/json" } }, 12000)
+            if (res.ok) {
+                const json = await res.json()
+                ;((json && json.results) || []).forEach((x) => {
+                    const iv = x && x.interval
+                    if (!iv || !(Number(iv.endTime) > Number(iv.startTime))) return
+                    const kind = /ed$/.test(clean(x.skipType)) ? "ed" : /op$/.test(clean(x.skipType)) ? "op" : ""
+                    if (kind && !out[kind]) { out[kind] = { startTime: Number(iv.startTime), endTime: Number(iv.endTime) }; out.from[kind] = "AniSkip" }
+                })
+            }
+        }
+        catch (e) {}
+    }
+    if (!out.op || !out.ed) {
+        try {
+            const rows = await sbGet("skip_times?select=kind,start_time,end_time&anilist_id=eq." + Number(media.id) + "&episode=eq." + ep + "&limit=200", "Community skip times")
+            ;["op", "ed"].forEach((kind) => {
+                if (out[kind]) return
+                const votes = {}
+                ;(rows || []).filter((r) => r.kind === kind && Number(r.end_time) > Number(r.start_time)).forEach((r) => {
+                    const k = Math.round(r.start_time) + "-" + Math.round(r.end_time)
+                    votes[k] = votes[k] || { n: 0, startTime: Number(r.start_time), endTime: Number(r.end_time) }
+                    votes[k].n++
+                })
+                let best = null
+                Object.keys(votes).forEach((k) => { if (!best || votes[k].n > best.n) best = votes[k] })
+                if (best) { out[kind] = { startTime: best.startTime, endTime: best.endTime }; out.from[kind] = "community database" }
+            })
+        }
+        catch (e) {}
+    }
+    skipCache[key] = out
+    return out
 }

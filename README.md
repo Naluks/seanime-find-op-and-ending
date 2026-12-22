@@ -1,7 +1,7 @@
 # Find OP and END
 
 **🌐 Website: https://naluks.github.io/seanime-find-op-and-ending/**  
-**🧩 Browser add-on (Chrome / Brave / Edge): [browser addon](https://github.com/Naluks/seanime-find-op-and-ending/tree/main/browser%20addon)**
+**🧩 Browser add-on (Chrome / Brave / Edge / Firefox): [browser addon](https://github.com/Naluks/seanime-find-op-and-ending/tree/main/browser%20addon)**
 
 > Every opening and ending of an anime, with songs, videos and skip times.
 
