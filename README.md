@@ -40,8 +40,9 @@ Open **Songs database** in the sidebar and expand **Community sharing**. Everyth
 - The data lives in a free Supabase database. The plugin holds only its public key, which can add entries and read them, but not change or delete anything.
 
 ### Add songs and back up
+- Every anime on the Songs database page has **Open in Seanime** and **AniList** links.
 - On the Songs database page, **Add a song by hand** adds a song no site lists to any anime (also with the *Add a song here* button under each anime).
-- **Backup** exports every saved anime, song and skip time, and imports them again on another computer. Nothing you already have is replaced.
+- **Backup** (bottom of the tray) exports every saved anime, song and skip time to a file in Downloads / Find OP and END, and imports it again on another computer. Nothing you already have is replaced. If a file cannot be saved, the backup text appears in the tray to copy.
 
 ### Song sources
 - Each anime menu has a **Songs from** row: *Best* (the fullest list), *Community database*, *AnisongDB* or *MyAnimeList*. Your choice is remembered per anime.
@@ -92,6 +93,7 @@ Open **Songs database** in the sidebar and expand **Community sharing**. Everyth
 | `storage` | Remembers song lists for a week, your settings and the Songs database. |
 | `anilist` | Reads the MyAnimeList id of the anime you are on. |
 | `database` | Reads your AniList username for "contributed by". |
+| `system` | Only for the backup: writes and reads one file in your Downloads folder, inside a folder called `Find OP and END`. Nothing else on your computer is touched. |
 | Network | `api.aniskip.com`, `myanimelist.net`, `anisongdb.com` (songs and skip times), `www.youtube.com`, `pipedapi.kavin.rocks`, `api.piped.private.coffee` (song videos), `raw.githubusercontent.com` (Open Anime Timestamps file), `ycqkuszusmaivnjydocw.supabase.co` (the community database, only used with the sharing options). Nothing else. |
 | `dom-script-manipulation` (unsafe flag) | Runs a small script on the page so the button and its menu react on the first click. |
 
@@ -114,6 +116,7 @@ The same songs and the same community database, in your browser: the [**browser 
 > Older designs are saved in the `backups` folder: the add-on's first design, the website's first design (the one the site uses), and a minimal website design that was tried.
 
 ## Changelog
+- **2.16.0** - **Backup moved to the bottom of the tray** (Export backup / Import backup / paste text; the file goes to your Downloads folder, in a folder called *Find OP and END*; this needs the new *system* permission, so reload and allow it). The Songs database page has **links on each anime**: *Open in Seanime* and *AniList*. The *Remove* links are lined up in a column so they no longer jump around. **All community options are on by default** (an older saved setting is switched on once). **Better video chapter detection**: more names (Opening, OP1, Intro, Ending, ED, Credits, Outro, plus Japanese, Portuguese, Spanish, German, Russian), a chapter without an end now lasts until the next one or the end of the video (a last-chapter ending used to be read as empty, so AniSkip was never asked), chapters like "OP part 1" and "OP part 2" are joined, markers shorter than 10 seconds are ignored, and a clear "OP" or "ED" beats an "Intro" or "Credits".
 - **2.15.0** - New on the Songs database page: **Add a song by hand** (paste the AniList link, pick opening or ending, title, artist, optional video link and episodes; it is kept, shown in the anime's menu, and sent with your songs) and **Backup** (Export to a file, Import from a file or pasted text; nothing you already have is replaced, and times from other people are not sent again under your name).
 - **2.14.0** - The menu's "Songs from" line is now a row of buttons like the browser add-on: **Best**, **Community database**, **AnisongDB** and **MyAnimeList**. Pressing one that was not asked yet looks it up right then. A list taken from the community database is not saved or sent again as your own.
 - **2.13.0** - The search box on the Songs database page now finds an anime by its English, romaji or Japanese name, its AniList synonyms, and abbreviations made from the title (for example "tensura" or "sao"), as well as by anime, song or artist. Accents and spacing are ignored.
