@@ -3,7 +3,7 @@
 /// <reference path="./app.d.ts" />
 /// <reference path="./core.d.ts" />
 
-// Find OP and END for Seanime
+// Find Anime Songs for Seanime
 // 1. An "OP / ED" button on the anime page (same style as Sequel Alert's button) with a menu that lists every opening and
 //    ending of the anime: OP 1, OP 2, ED 1... with song, artist and a YouTube link.
 // 2. When the episode you play has no skip times, they are looked up on AniSkip and given to the player.
@@ -57,6 +57,10 @@ function init() {
             showEps: saved.showEps === true,      // show which episodes a song plays in
             hideEdSame: saved.hideEdSame === true, // hide an ending that is the same song as an opening
             src: Object.assign({ anisongdb: true, mal: true }, saved.src || {}), // song sites that are searched
+            chOp: clean(saved.chOp),     // extra chapter names that mean an opening (comma separated)
+            chEd: clean(saved.chEd),     // extra chapter names that mean an ending
+            chIgnore: clean(saved.chIgnore), // chapter names that are never an opening or an ending
+            chBuiltin: saved.chBuiltin !== false, // also use the built-in chapter names
         }
         const saveSettings = () => writeStore("settings", settings)
         // per anime: songs you hid, and which single site's list to use ("" = the fullest list)
@@ -641,7 +645,7 @@ function init() {
             catch (e) {
                 s.status = "error"
                 s.error = String(e && e.message ? e.message : e)
-                console.log("Find OP and END: could not load the songs for " + s.malId + ": " + s.error)
+                console.log("Find Anime Songs: could not load the songs for " + s.malId + ": " + s.error)
             }
             if (s.episode > 0) {
                 try { s.skip = await aniskip(s.malId, s.episode) } catch (e) { s.skip = null }
@@ -664,11 +668,11 @@ function init() {
                     t.tried = true
                     await new Promise((r) => ctx.setTimeout(r, 1500)) // a pause between look-ups: gentle on the network while you watch
                     try { t.link = await youtubeFind(t, shortName(s.names, s.title)) }
-                    catch (e) { s.linkProblem = clean(e && e.message); console.log("Find OP and END: no video for " + t.title + ": " + s.linkProblem); bump(); scheduleBar(0, true) }
+                    catch (e) { s.linkProblem = clean(e && e.message); console.log("Find Anime Songs: no video for " + t.title + ": " + s.linkProblem); bump(); scheduleBar(0, true) }
                     if (t.link) { bump(); scheduleBar(0, true) }
                 }
             }
-            catch (e) { console.log("Find OP and END: link look-up stopped: " + clean(e && e.message)) }
+            catch (e) { console.log("Find Anime Songs: link look-up stopped: " + clean(e && e.message)) }
             linkRunning = false
             try {
                 const k = Object.keys(states).find((x) => states[x] === s)
@@ -843,10 +847,25 @@ function init() {
             return { op: ok(rec.op) ? rec.op : null, ed: ok(rec.ed) ? rec.ed : null }
         }
 
-        // opening / ending of an episode from the chapters of the video file (null when there is none or it is too short to be one)
-        const chapterKinds = (chapters, duration) => {
+        // a list typed in the tray ("end, credits 2") as one pattern that matches a chapter name containing any of them as whole words
+        const listPattern = (text) => {
+            const parts = clean(text).split(/[,;\n]+/).map((x) => clean(x).trim()).filter((x) => x)
+            if (!parts.length) return null
+            const esc = parts.map((x) => x.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&").replace(/\s+/g, "\\s+"))
+            try { return new RegExp("(^|[^a-z0-9])(" + esc.join("|") + ")([^a-z0-9]|$)", "i") } catch (e) { return null }
+        }
+        // the name of a chapter without its numbers and "part" words, so "OP part 1" and "OP part 2" are the same chapter name
+        const chapterBase = (t) => clean(t).toLowerCase().replace(/\b(part|pt|cour)\b/g, " ").replace(/[0-9]+/g, " ").replace(/[^a-z\u0080-\uffff]+/g, " ").trim()
+        // opening / ending of an episode from the chapters of the video file (null when there is none or it is too short to be one).
+        // Every chapter is judged by its own name: a chapter named by you counts first, then the clear built-in names (OP, Opening, ED, Ending),
+        // then the weak ones (Intro, Credits, Outro). A chapter whose name fits both kinds, or that is on your ignore list, is never used.
+        const chapterKinds = (chapters, duration, opts) => {
+            const o = opts || {}
             const total = Number(duration) > 60 ? Number(duration) : 0
             const list = (chapters || []).filter((c) => c && isFinite(Number(c.start)) && clean(c.text) !== "")
+            const ignoreRe = listPattern(o.ignore)
+            const myOp = listPattern(o.op), myEd = listPattern(o.ed)
+            const builtin = o.builtin !== false
             const spans = list.map((c, i) => {
                 const start = Number(c.start)
                 let end = Number(c.end)
@@ -854,25 +873,40 @@ function init() {
                 // a chapter without an end lasts until the next one; the last one lasts until the end of the video
                 if (!(end > start)) end = next > start ? next : (total > start ? total : 0)
                 if (total && end > total) end = total
-                return { t: clean(c.text), start: start, end: end }
-            })
-            const find = (strong, weak, maxLen) => {
-                const pick = (re) => {
-                    const hits = spans.filter((x) => re.test(x.t))
-                    // chapters of the same kind right after each other ("OP", "OP part 2") are one
-                    const out = []
-                    hits.forEach((x) => {
-                        const last = out[out.length - 1]
-                        if (last && x.start - last.end <= 2 && x.start >= last.start) last.end = Math.max(last.end, x.end)
-                        else out.push({ start: x.start, end: x.end })
-                    })
-                    return out.find((x) => x.end - x.start >= 10 && (!maxLen || x.end - x.start <= maxLen)) || null
+                const t = clean(c.text)
+                const x = { t: t, start: start, end: end, kind: "", rank: 0 }
+                if (ignoreRe && ignoreRe.test(t)) return x
+                const mineOp = !!(myOp && myOp.test(t)), mineEd = !!(myEd && myEd.test(t))
+                if (mineOp !== mineEd) { x.kind = mineOp ? "op" : "ed"; x.rank = 3; return x }
+                if (mineOp && mineEd) return x
+                if (!builtin) return x
+                const sOp = OP_STRONG.test(t), sEd = ED_STRONG.test(t), wOp = OP_WEAK.test(t), wEd = ED_WEAK.test(t)
+                if ((sOp || wOp) && (sEd || wEd)) {
+                    if (sOp !== sEd) { x.kind = sOp ? "op" : "ed"; x.rank = 2 }
+                    return x
                 }
-                const hit = pick(strong) || pick(weak)
+                if (sOp || sEd) { x.kind = sOp ? "op" : "ed"; x.rank = 2 }
+                else if (wOp || wEd) { x.kind = wOp ? "op" : "ed"; x.rank = 1 }
+                return x
+            })
+            const find = (kind, maxLen) => {
+                const hits = spans.filter((x) => x.kind === kind)
+                const best = hits.reduce((m, x) => Math.max(m, x.rank), 0)
+                if (!best) return null
+                // only chapters of the best kind of name are used, and only parts with the same name are joined ("OP part 1" + "OP part 2");
+                // a chapter with another name (an "End" or "Credits" after the ending) never changes the ending
+                const out = []
+                hits.filter((x) => x.rank === best).forEach((x) => {
+                    const last = out[out.length - 1]
+                    if (last && chapterBase(last.t) === chapterBase(x.t) && x.start - last.end <= 2 && x.start >= last.start) last.end = Math.max(last.end, x.end)
+                    else out.push({ t: x.t, start: x.start, end: x.end })
+                })
+                const hit = out.find((x) => x.end - x.start >= 10 && (!maxLen || x.end - x.start <= maxLen))
                 return hit ? { startTime: hit.start, endTime: hit.end } : null
             }
-            return { op: find(OP_STRONG, OP_WEAK, 480), ed: find(ED_STRONG, ED_WEAK, 0) }
+            return { op: find("op", 480), ed: find("ed", 0) }
         }
+        const chapterOptions = () => ({ op: settings.chOp, ed: settings.chEd, ignore: settings.chIgnore, builtin: settings.chBuiltin })
         let lastRun = ""
         // ------------------------------------------------------------ marks made by hand
         // marks: the start / end being picked in the episode that is playing
@@ -1036,7 +1070,7 @@ function init() {
             if (runKey === lastRun) return
             lastRun = runKey
 
-            const have = chapterKinds(info.mkvMetadata && info.mkvMetadata.chapters, info.mkvMetadata && info.mkvMetadata.duration)
+            const have = chapterKinds(info.mkvMetadata && info.mkvMetadata.chapters, info.mkvMetadata && info.mkvMetadata.duration, chapterOptions())
             let current = undefined
             const got = await soft(ctx.videoCore.getSkipData(), 3000)
             if (got && got !== TIMEOUT) current = got
@@ -1054,7 +1088,7 @@ function init() {
 
             let found = { op: [], ed: [] }
             try { if (media.idMal) found = await aniskip(media.idMal, epNum) }
-            catch (e) { console.log("Find OP and END: AniSkip failed: " + String(e && e.message ? e.message : e)) }
+            catch (e) { console.log("Find Anime Songs: AniSkip failed: " + String(e && e.message ? e.message : e)) }
             let op = !hasOp && found.op.length ? found.op[0] : null
             let ed = !hasEd && found.ed.length ? found.ed[0] : null
             let from = "AniSkip"
@@ -1067,7 +1101,7 @@ function init() {
                     if (!hasOp && !op && alt.op) { op = alt.op; from = "Open Anime Timestamps" }
                     if (!hasEd && !ed && alt.ed) { ed = alt.ed; from = from === "AniSkip" && found.op.length ? "AniSkip and Open Anime Timestamps" : "Open Anime Timestamps" }
                 }
-                catch (e) { console.log("Find OP and END: Open Anime Timestamps failed: " + String(e && e.message ? e.message : e)) }
+                catch (e) { console.log("Find Anime Songs: Open Anime Timestamps failed: " + String(e && e.message ? e.message : e)) }
             }
             if (op || ed) { try { dbSaveTimes(media, epNum, op, ed, from, dur0) } catch (e) {} }
             if (!op && !ed) {
@@ -1100,7 +1134,7 @@ function init() {
                 catch (e) {}
             }
             if (!op && !ed) {
-                try { ctx.videoCore.showMessage("Find OP and END: no skip times found for this episode (AniSkip, Open Anime Timestamps and your Songs database)", 3500) } catch (e) {}
+                try { ctx.videoCore.showMessage("Find Anime Songs: no skip times found for this episode (AniSkip, Open Anime Timestamps and your Songs database)", 3500) } catch (e) {}
                 return
             }
             ctx.videoCore.setSkipData({
@@ -1224,7 +1258,7 @@ function init() {
             if (rendering) { renderAgain = true; return }
             rendering = true
             renderStarted = Date.now()
-            await drawBarInner(id, force).catch((e) => { console.warn("Find OP and END: could not draw the button", e) })
+            await drawBarInner(id, force).catch((e) => { console.warn("Find Anime Songs: could not draw the button", e) })
             rendering = false
             if (renderAgain) { renderAgain = false; ctx.setTimeout(() => drawBar(false), 150) }
         }
@@ -1436,7 +1470,7 @@ function init() {
                 var box = "background:#000;color:#fff;border:1px solid rgba(255,255,255,.2);border-radius:.5rem;padding:.4rem .6rem;font:inherit;"
                 var btn = "padding:.4rem .9rem;border-radius:.6rem;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.06);color:#fff;font-weight:600;cursor:pointer;"
                 var dim = "font-size:.78rem;color:#a1a1aa;"
-                var h = "<div style=\"font-weight:600;color:#e4e4e7\">Find OP and END: mark the opening and ending</div>"
+                var h = "<div style=\"font-weight:600;color:#e4e4e7\">Find Anime Songs: mark the opening and ending</div>"
                 if (!FM || !FM.title) h += "<div style=\"" + dim + "\">Play an episode, then open this tab.</div>"
                 else h += "<div style=\"" + dim + "\">" + fmEsc(FM.title) + " - episode " + FM.ep + "</div>"
                 h += "<label style=\"display:flex;gap:.6rem;align-items:flex-start;cursor:pointer\"><input type=\"checkbox\" data-fm-persist" + (FM && FM.persist ? " checked" : "") + " style=\"margin-top:.2rem\"><span><span style=\"font-weight:600;color:#e4e4e7\">Keep my marks for the next episodes</span><br><span style=\"" + dim + "\">On: the opening and ending you mark are used again in the other episodes of this anime when no source has times. Off: they are cleared at every episode.</span></span></label>"
@@ -1496,7 +1530,7 @@ function init() {
                     tab.setAttribute("data-fop-tab", "")
                     tab.removeAttribute("id"); tab.removeAttribute("aria-controls")
                     tab.setAttribute("data-state", "inactive"); tab.setAttribute("aria-selected", "false")
-                    tab.textContent = "Find OP and END"
+                    tab.textContent = "Find Anime Songs"
                     list.appendChild(tab)
                     var hidden = null
                     function close() {
@@ -1541,13 +1575,13 @@ function init() {
                 bridge.setAttribute("data-fop-bridge", "")
                 bridge.setCssText("display:none")
                 ctx.dom.asElement(bridge.id).addEventListener("click", () => {
-                    bridgeClick().catch((e) => { console.warn("Find OP and END: could not handle a click", e) })
+                    bridgeClick().catch((e) => { console.warn("Find Anime Songs: could not handle a click", e) })
                 })
                 const script = await ctx.dom.createElement("script")
                 script.setProperty("text", "(" + String(fopClient) + ")()")
                 }
             }
-            catch (e) { console.warn("Find OP and END: setup failed", e) }
+            catch (e) { console.warn("Find Anime Songs: setup failed", e) }
             setupRunning = false
         }
         async function bridgeClick() {
@@ -1626,7 +1660,7 @@ function init() {
         }
 
         // ------------------------------------------------------------ tray: settings and the same list
-        const tray = ctx.newTray({ iconUrl: ICON, withContent: true, width: "26rem", tooltipText: "Find OP and END" })
+        const tray = ctx.newTray({ iconUrl: ICON, withContent: true, width: "26rem", tooltipText: "Find Anime Songs" })
         const buttonRef = ctx.fieldRef(settings.button)
         const skipRef = ctx.fieldRef(settings.skip)
         ctx.registerEventHandler("fop-button", (event) => {
@@ -1688,7 +1722,14 @@ function init() {
             settings.name = clean(event && event.value !== undefined ? event.value : nameRef.current).trim().slice(0, 40)
             saveSettings()
         })
-        // ---- backup (bottom of the tray): a file in Downloads / Find OP and END, or text to copy and paste
+        // ---- chapter names (tray)
+        const chOpRef = ctx.fieldRef(settings.chOp), chEdRef = ctx.fieldRef(settings.chEd), chIgRef = ctx.fieldRef(settings.chIgnore), chBuiltRef = ctx.fieldRef(settings.chBuiltin)
+        const chText = (ref, e) => clean(e && e.value !== undefined ? e.value : ref.current).slice(0, 300)
+        ctx.registerEventHandler("fop-chop", (e) => { settings.chOp = chText(chOpRef, e); saveSettings() })
+        ctx.registerEventHandler("fop-ched", (e) => { settings.chEd = chText(chEdRef, e); saveSettings() })
+        ctx.registerEventHandler("fop-chig", (e) => { settings.chIgnore = chText(chIgRef, e); saveSettings() })
+        ctx.registerEventHandler("fop-chbuilt", (e) => { settings.chBuiltin = !!(e && e.value !== undefined ? e.value : chBuiltRef.current); saveSettings() })
+        // ---- backup (bottom of the tray): a file in Downloads / Find Anime Songs, or text to copy and paste
         const bkNameRef = ctx.fieldRef("find-op-and-end-backup.json")
         const bkTextRef = ctx.fieldRef("")
         let bkMsg = ""
@@ -1763,7 +1804,7 @@ function init() {
         tray.render(() => {
             cur.get()
             const c = cur.get()
-            const items = [tray.text("Find OP and END", { style: { fontWeight: "600", fontSize: "1rem" } })]
+            const items = [tray.text("Find Anime Songs", { style: { fontWeight: "600", fontSize: "1rem" } })]
             const s = states[c.id || currentId()]
             const tv = s && s.data ? shown(c.id || currentId(), s) : null
             const songItems = []
@@ -1814,6 +1855,12 @@ function init() {
             items.push(tray.switch("Show which episodes each song plays in", { fieldRef: epsRef, onChange: "fop-eps", side: "right" }))
             items.push(tray.switch("Hide an ending that is the same song as an opening", { fieldRef: edSameRef, onChange: "fop-edsame", side: "right" }))
             items.push(tray.input({ label: "Your name on Songs database entries (empty = your AniList name)", fieldRef: nameRef, onChange: "fop-name", placeholder: contributor() }))
+            items.push(tray.text("Video chapter names", { style: { fontWeight: "600", marginTop: "0.5rem" } }))
+            items.push(tray.text("The plugin reads the opening and ending from the chapters of a video file. Add your own chapter names here (separate them with commas); a chapter counts when its name contains one of them as a whole word. Names you add are used before the built-in ones.", { style: { fontSize: "0.75rem", opacity: 0.7 } }))
+            items.push(tray.input({ label: "Opening chapter names", fieldRef: chOpRef, onChange: "fop-chop", placeholder: "e.g. intro song, op theme" }))
+            items.push(tray.input({ label: "Ending chapter names", fieldRef: chEdRef, onChange: "fop-ched", placeholder: "e.g. end, closing song" }))
+            items.push(tray.input({ label: "Chapter names to ignore", fieldRef: chIgRef, onChange: "fop-chig", placeholder: "e.g. credits, preview, end card" }))
+            items.push(tray.switch("Also use the built-in chapter names (OP, Opening, ED, Ending, Intro, Credits, ...)", { fieldRef: chBuiltRef, onChange: "fop-chbuilt", side: "right" }))
             items.push(tray.text("Backup of the Songs database", { style: { fontWeight: "600", marginTop: "0.5rem" } }))
             items.push(tray.text("Saves every saved anime, song and skip time to a file in your Downloads folder, called " + BK_FOLDER + ". Import adds what the file holds; nothing you already have is replaced.", { style: { fontSize: "0.75rem", opacity: 0.7 } }))
             items.push(tray.input({ label: "Backup file name", fieldRef: bkNameRef }))
@@ -1834,7 +1881,7 @@ function init() {
             stops.forEach((stop) => { try { stop() } catch (e) {} })
             stops = []
             try { stops.push(ctx.dom.observe(ROW, () => scheduleBar(120, false))[0]) }
-            catch (e) { console.warn("Find OP and END: could not watch the page", e) }
+            catch (e) { console.warn("Find Anime Songs: could not watch the page", e) }
         }
         ctx.screen.onNavigate((e) => {
             const id = e.pathname === "/entry" ? Number(e.searchParams && e.searchParams.id) || 0 : 0
@@ -2364,7 +2411,7 @@ function init() {
             if (!settings.persist) { try { const d = dbRead(); const e = d.anime[String(info.media.id)]; if (e && e.manual) { delete e.manual; dbWrite(d) } } catch (e) {} }
             lastFm = ""
             pushFm()
-            applyManualEpisode(info).catch(() => ({})).then((m) => { manualNow = m || {}; return fillSkipData(info) }).catch((e) => console.log("Find OP and END: " + String(e && e.message ? e.message : e)))
+            applyManualEpisode(info).catch(() => ({})).then((m) => { manualNow = m || {}; return fillSkipData(info) }).catch((e) => console.log("Find Anime Songs: " + String(e && e.message ? e.message : e)))
         })
     })
 }

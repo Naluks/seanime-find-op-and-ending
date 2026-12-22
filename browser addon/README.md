@@ -1,8 +1,8 @@
 # Seanime Songs (browser add-on)
 
-**Website: https://naluks.github.io/seanime-find-op-and-ending/** | **Plugin: [Find OP and END](https://github.com/Naluks/seanime-find-op-and-ending)**
+**Website: https://naluks.github.io/seanime-find-op-and-ending/** | **Plugin: [Find Anime Songs](https://github.com/Naluks/seanime-find-op-and-ending)**
 
-A browser extension for **Chrome, Brave and Edge** (Manifest V3), with a **Firefox** build. Open an anime page and click its icon: it shows the **openings and endings** of that anime with a **YouTube link** for each song, and **adds the songs it finds to the community database** that the Find OP and END plugin for Seanime uses.
+A browser extension for **Chrome, Brave and Edge** (Manifest V3), with a **Firefox** build. Open an anime page and click its icon: it shows the **openings and endings** of that anime with a **YouTube link** for each song, and **adds the songs it finds to the community database** that the Find Anime Songs plugin for Seanime uses.
 
 **[⬇ Download the add-on (zip)](https://github.com/Naluks/seanime-find-op-and-ending/releases/latest/download/browser-addon.zip)** | [All releases](https://github.com/Naluks/seanime-find-op-and-ending/releases/latest)
 
@@ -54,7 +54,7 @@ Good to know: Firefox only keeps an unsigned add-on until it is closed, so repea
 | `anisongdb.com` | Song source, and finding an anime by its song. |
 | `tabCapture` | Only when you press **What song is this?**: hears the current tab's audio for a few seconds. |
 | `api.audd.io`, `*.acrcloud.com` | The song recognizers. Only the one you choose in Settings is used. |
-| The community database address | Reads and adds songs in the shared database used by the Find OP and END plugin. |
+| The community database address | Reads and adds songs in the shared database used by the Find Anime Songs plugin. |
 
 ## Song recognition keys
 

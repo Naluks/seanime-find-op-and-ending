@@ -1,5 +1,5 @@
 // Seanime Songs: shared code of the browser add-on (popup + background).
-// The song reading (MyAnimeList, AnisongDB, majority vote) is the same code as the Find OP and END plugin for Seanime.
+// The song reading (MyAnimeList, AnisongDB, majority vote) is the same code as the Find Anime Songs plugin for Seanime.
 const chrome = globalThis.browser || globalThis.chrome // Firefox calls it "browser" (promises); Chrome and Brave use "chrome"
 
 export const SB_URL = "https://ycqkuszusmaivnjydocw.supabase.co"

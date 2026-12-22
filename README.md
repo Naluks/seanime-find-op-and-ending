@@ -1,11 +1,11 @@
-# Find OP and END
+# Find Anime Songs
 
 **🌐 Website: https://naluks.github.io/seanime-find-op-and-ending/**  
 **🧩 Browser add-on (Chrome / Brave / Edge / Firefox): [browser addon](https://github.com/Naluks/seanime-find-op-and-ending/tree/main/browser%20addon)**
 
 > Every opening and ending of an anime, with songs, videos and skip times.
 
-Find OP and END adds an **OP / ED** button to every anime page with the songs of the anime, fills in missing opening and ending skip times while you watch, and keeps what it finds in a **Songs database** page of its own.
+Find Anime Songs (formerly *Find OP and END*) adds an **OP / ED** button to every anime page with the songs of the anime, fills in missing opening and ending skip times while you watch, and keeps what it finds in a **Songs database** page of its own.
 
 | | |
 | --- | --- |
@@ -28,7 +28,7 @@ Find OP and END adds an **OP / ED** button to every anime page with the songs of
 
 ### Marking OP / ED yourself
 - **Hotkey:** press **O** at the start and again at the end of the opening, **U** for the ending (changeable). Shift+O / Shift+U instead arms the mark: click the player's seek bar where it starts, then where it ends.
-- **Typed times:** the player Preferences has a "Find OP and END" tab with start/end boxes (`1:23`, `83` or `h:mm:ss`) and "Now" buttons.
+- **Typed times:** the player Preferences has a "Find Anime Songs" tab with start/end boxes (`1:23`, `83` or `h:mm:ss`) and "Now" buttons.
 - **Persist:** with "Keep my marks for the next episodes" on, your marks are reused on episodes that have no other times. Off, they apply to that episode only. Marks saved for an episode always win over AniSkip.
 
 ### Community sharing
@@ -59,6 +59,7 @@ Open **Songs database** in the sidebar and expand **Community sharing**. Everyth
 
 ### Tray icon
 - **Songs** and **Errors** buttons open and close the song list and the error details. A switch makes the OP / ED button two buttons, OP and ED; a submenu then lets you switch either one off.
+- **Video chapter names:** the tray has fields for the chapter names that mean an opening, an ending, or something to ignore (comma-separated, matched as whole words, any case), and a switch for the built-in names (OP, Opening, ED, Ending, Intro, Credits, Outro and Japanese, Portuguese, Spanish, German, Russian words). Your names win over the built-in ones. Chapters with different names are never mixed: with "end" as your ending name, a following "credits" chapter does not change the result. Parts with the same name that follow each other ("OP part 1", "OP part 2") are joined.
 - The same list and the per-site report (plus what the MyAnimeList page contained, for tracking down a wrong list) ("Sites: AnisongDB 5 songs, MyAnimeList 4 songs"), switches to show the OP / ED button and to fill in missing skip times, and the name used for "contributed by" (empty = your AniList name).
 
 ## Requirements
@@ -116,6 +117,7 @@ The same songs and the same community database, in your browser: the [**browser 
 > Older designs are saved in the `backups` folder: the add-on's first design, the website's first design (the one the site uses), and a minimal website design that was tried.
 
 ## Changelog
+- **2.17.0** - **Renamed to Find Anime Songs.** Only the name changed: the plugin ID (`find-op-and-end`), the repository address and the backup folder name in Downloads (*Find OP and END*) stay the same, so updates, saved data and older backups keep working. **Choose which video chapter names are caught**: new *Video chapter names* fields in the tray (opening names, ending names, names to ignore, and a switch for the built-in names). Names are separated by commas and matched as whole words. Names you type win over the built-in ones, and chapters with a different name never get mixed in: for example a chapter "end" followed by a chapter "credits" gives only the "end" part when "end" is your ending name.
 - **2.16.0** - **Backup moved to the bottom of the tray** (Export backup / Import backup / paste text; the file goes to your Downloads folder, in a folder called *Find OP and END*; this needs the new *system* permission, so reload and allow it). The Songs database page has **links on each anime**: *Open in Seanime* and *AniList*. The *Remove* links are lined up in a column so they no longer jump around. **All community options are on by default** (an older saved setting is switched on once). **Better video chapter detection**: more names (Opening, OP1, Intro, Ending, ED, Credits, Outro, plus Japanese, Portuguese, Spanish, German, Russian), a chapter without an end now lasts until the next one or the end of the video (a last-chapter ending used to be read as empty, so AniSkip was never asked), chapters like "OP part 1" and "OP part 2" are joined, markers shorter than 10 seconds are ignored, and a clear "OP" or "ED" beats an "Intro" or "Credits".
 - **2.15.0** - New on the Songs database page: **Add a song by hand** (paste the AniList link, pick opening or ending, title, artist, optional video link and episodes; it is kept, shown in the anime's menu, and sent with your songs) and **Backup** (Export to a file, Import from a file or pasted text; nothing you already have is replaced, and times from other people are not sent again under your name).
 - **2.14.0** - The menu's "Songs from" line is now a row of buttons like the browser add-on: **Best**, **Community database**, **AnisongDB** and **MyAnimeList**. Pressing one that was not asked yet looks it up right then. A list taken from the community database is not saved or sent again as your own.
