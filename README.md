@@ -41,6 +41,7 @@ Open **Songs database** in the sidebar and expand **Community sharing**. Everyth
 
 ### Songs database page
 - A sidebar page listing every anime you have watched or opened: its songs and, per episode, the OP / ED times, where they came from and "contributed by <name>". The per-episode skip times fold away. Searchable, with a remove button per anime. Stored on your computer; sharing is optional, see above.
+- The search box finds an anime by its name in any language (English, romaji, Japanese, synonyms), by an abbreviation, or by song or artist.
 
 ### Cleaning up wrong songs
 - On the **Songs database** page every song has a **Remove** link (and every anime a **Remove from database** button). A removed song is also hidden for that anime in the OP / ED menu and is not shared.
@@ -106,6 +107,7 @@ The same songs and the same community database, in your browser: the [**browser 
 > Older designs are saved in the `backups` folder: the add-on's first design, the website's first design (the one the site uses), and a minimal website design that was tried.
 
 ## Changelog
+- **2.13.0** - The search box on the Songs database page now finds an anime by its English, romaji or Japanese name, its AniList synonyms, and abbreviations made from the title (for example "tensura" or "sao"), as well as by anime, song or artist. Accents and spacing are ignored.
 - **2.12.0** - The community database is asked first for songs (switch: Songs database page, Community sharing, "Look for songs in the community database first"); the song sites are only asked when it has none. Text MyAnimeList adds after an artist ("(eps 4,6,8) More Videos Episode Videos...") is removed without cutting the artist name. New tray options: **Show which episodes each song plays in**, and **Hide an ending that is the same song as an opening** (an opening used again as ED 1 in the first episode).
 - **2.11.3** - Remove on the Songs database page now takes exactly the song you click, by its label too. Before, when an opening and an ending were the same song, removing the ending removed the opening.
 - **2.11.2** - Remove on the Songs database page now removes only the copy you clicked (a repeated song keeps its other copy). A song list you changed is sent again and replaces your old list in the community database (before, it was marked as sent and never updated). Run the newest `supabase-setup.sql` once in Supabase so lists can be updated.

@@ -325,6 +325,35 @@ function init() {
             ok.sort((a, b) => a.length - b.length)
             return ok[0] || clean(title)
         }
+        // lower case, letters and digits only (accents dropped); Japanese letters are kept
+        const normName = (t) => clean(t).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9\u3040-\u30ff\u3400-\u9fff]+/g, " ").trim()
+        // initials of a title ("That Time I Got Reincarnated as a Slime" -> "ttigras", also without small words); season markers are cut first
+        function abbreviations(name) {
+            const base = normName(name).replace(/\b(season|part|cour|the final|2nd|3rd|[0-9]+(st|nd|rd|th)) .*$/, "").replace(/\b(season|part|cour)\b.*$/, "").trim()
+            const w = base.split(" ").filter((x) => x && /^[a-z0-9]+$/.test(x))
+            if (w.length < 2) return []
+            const stop = { a: 1, an: 1, the: 1, of: 1, to: 1, in: 1, on: 1, no: 1, wa: 1, ga: 1, wo: 1, and: 1, as: 1, i: 1, my: 1 }
+            const all = w.map((x) => x.charAt(0)).join("")
+            const some = w.filter((x) => !stop[x]).map((x) => x.charAt(0)).join("")
+            return [all, some].filter((x, i, a) => x.length >= 2 && a.indexOf(x) === i)
+        }
+        // everything a saved anime can be found by: its names in every language plus abbreviations
+        function searchText(names, title, short) {
+            const all = [title, short].concat(names || []).filter((x) => x)
+            const out = []
+            all.forEach((n) => { const k = normName(n); if (k && out.indexOf(k) < 0) out.push(k); abbreviations(n).forEach((ab) => { if (out.indexOf(ab) < 0) out.push(ab) }) })
+            return out.join("|")
+        }
+        // names of the anime on the user's AniList (read once from the collection Seanime already holds)
+        function collectionNames() {
+            const map = {}
+            try {
+                const lists = ($anilist.getAnimeCollection(false).MediaListCollection || {}).lists || []
+                lists.forEach((l) => (l.entries || []).forEach((e) => { if (e.media) map[e.media.id] = namesOf(e.media) }))
+            }
+            catch (e) {}
+            return map
+        }
         // what is typed into YouTube: "<anime> <song> - <artist>" (without the anime when that option is off)
         function ytQuery(song, artist, anime) {
             return [settings.keepAnime ? clean(anime) : "", clean(song)].filter(Boolean).join(" ") + (clean(artist) ? " - " + clean(artist) : "")
@@ -584,7 +613,7 @@ function init() {
                 s.data = data
                 s.status = "ready"
                 // a list that came from the community database is not saved (and sent) again as your own
-                if (!data.fromDb) { try { dbSaveThemes({ id: Number(id), idMal: s.malId, title: { userPreferred: s.title }, short: shortName(s.names, s.title) }, shown(Number(id), s)) } catch (e) {} }
+                if (!data.fromDb) { try { dbSaveThemes({ id: Number(id), idMal: s.malId, title: { userPreferred: s.title }, short: shortName(s.names, s.title), names: s.names }, shown(Number(id), s)) } catch (e) {} }
                 s.error = ""
             }
             catch (e) {
@@ -760,6 +789,7 @@ function init() {
             const slim = (l) => l.map((t) => ({ label: t.label, title: t.title, artist: t.artist, link: t.link || "", ranges: t.ranges || [] }))
             e.themes = { op: slim(data.op), ed: slim(data.ed) }
             if (media.short) e.short = clean(media.short)
+            if (media.names && media.names.length) e.names = media.names.slice(0, 12)
             e.updated = Date.now()
             dbWrite(d)
         }
@@ -1517,7 +1547,7 @@ function init() {
                     pv.pick = opts[(at + 1) % opts.length]
                 }
                 saveView()
-                try { dbSaveThemes({ id: id, idMal: s.malId, title: { userPreferred: s.title }, short: shortName(s.names, s.title) }, shown(id, s)) } catch (e) {}
+                try { dbSaveThemes({ id: id, idMal: s.malId, title: { userPreferred: s.title }, short: shortName(s.names, s.title), names: s.names }, shown(id, s)) } catch (e) {}
                 resolveLinks(s)
                 bump()
                 scheduleBar(0, true)
@@ -1992,7 +2022,7 @@ function init() {
                 + "<label><input type=\"checkbox\" data-k=\"onStart\">When Seanime starts</label>"
                 + "<label><input type=\"checkbox\" data-k=\"daily\">Once a day while Seanime is open</label>"
                 + "<button data-sh=\"send\">Send now</button> <button data-sh=\"pull\">Download now</button> <button data-sh=\"resend\" title=\"Forget what was already sent and send every saved skip time and song list again (for example after the online tables were emptied)\">Send everything again</button> <button data-sh=\"refreshall\" title=\"Search the songs of every saved anime again and replace the saved lists\">Search every saved anime's songs again</button><div id=\"shmsg\" class=\"dim\"></div></details>"
-                + "<input id=\"q\" placeholder=\"Search anime or song\"><div id=\"out\"></div><script>"
+                + "<input id=\"q\" placeholder=\"Search anime (any language or abbreviation) or song\"><div id=\"out\"></div><script>"
                 + "var D=null,S=null,open={},openEps={};"
                 + "function drawShare(){if(!S)return;var c=document.querySelectorAll('#sh [data-k]');for(var i=0;i<c.length;i++){c[i].checked=!!S[c[i].getAttribute('data-k')];}var m=document.getElementById('shmsg');m.textContent=S.busy?'Working...':(S.msg||'');var b=document.querySelectorAll('#sh [data-sh]');for(var j=0;j<b.length;j++){b[j].disabled=!!S.busy;}}"
                 + "document.getElementById('sh').addEventListener('change',function(e){var k=e.target.getAttribute('data-k');if(!k)return;var o={};o[k]=e.target.checked;window.webview.send('sdb:share',o);});"
@@ -2002,7 +2032,7 @@ function init() {
                 + "function when(t){return t?new Date(t).toLocaleDateString():''}"
                 + "function draw(){var o=document.getElementById('out');if(!D||!D.length){o.innerHTML='<div class=\"dim\">Nothing saved yet. Play an episode or open an anime page and the songs and skip times are added here.</div>';return;}"
                 + "var q=document.getElementById('q').value.toLowerCase();var h='';"
-                + "D.forEach(function(a){var hay=(a.title+' '+a.themes.map(function(t){return t.title+' '+t.artist}).join(' ')).toLowerCase();if(q&&hay.indexOf(q)<0)return;"
+                + "D.forEach(function(a){var hay=(a.title+' '+a.themes.map(function(t){return t.title+' '+t.artist}).join(' ')).toLowerCase()+'|'+(a.find||'');var qn=q.normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').replace(/[^a-z0-9\\u3040-\\u30ff\\u3400-\\u9fff]+/g,' ').trim();if(q&&hay.indexOf(q)<0&&!(qn&&hay.indexOf(qn)>-1))return;"
                 + "h+='<details data-id=\"'+a.id+'\"'+(open[a.id]?' open':'')+'><summary>'+esc(a.title)+' <small>'+a.themes.length+' songs, '+a.eps.length+' episodes</small></summary>';"
                 + "if(a.themes.length){h+='<h3>Songs</h3>';a.themes.forEach(function(t){h+='<div class=\"row\"><span class=\"tag\">'+esc(t.label)+'</span><span>'+esc(t.title)+(t.artist?' <span class=\"dim\">- '+esc(t.artist)+'</span>':'')+'</span>'+'<a href=\"#\" data-yt=\"'+esc(t.link||(\'https://www.youtube.com/results?search_query=\'+encodeURIComponent((S&&S.keepAnime===false?\'\':(a.short||a.title)+\' \')+t.title+(t.artist?\' - \'+t.artist:\'\'))))+'\">'+(t.link?'YouTube video':'Search on YouTube')+'</a>'+'<a href=\"#\" class=\"dim\" data-rmsong=\"'+a.id+'|'+esc(t.label)+'|'+esc(t.key)+'\" title=\"Remove this song from the database\">Remove</a>'+'</div>';});}"
                 + "if(a.eps.length){h+='<details class=\"eps\" data-eps=\"'+a.id+'\"'+(openEps[a.id]?' open':'')+'><summary class=\"s2\">Skip times per episode <small>('+a.eps.length+')</small></summary>';a.eps.forEach(function(e){var p=[];if(e.op)p.push('OP '+mm(e.op.startTime)+' - '+mm(e.op.endTime));if(e.ed)p.push('ED '+mm(e.ed.startTime)+' - '+mm(e.ed.endTime));"
@@ -2020,10 +2050,11 @@ function init() {
         wv.channel.sync("sdb:data", pageState)
         function pushPage() {
             const d = dbRead()
+            const known = collectionNames()
             const list = Object.keys(d.anime).map((id) => {
                 const a = d.anime[id]
                 const eps = Object.keys(a.episodes).map((n) => ({ n: Number(n), op: a.episodes[n].op || null, ed: a.episodes[n].ed || null })).sort((x, y) => x.n - y.n)
-                return { id: Number(id), title: a.title, short: a.short || a.title, themes: [].concat(a.themes.op || [], a.themes.ed || []).map((t) => Object.assign({}, t, { key: songKey(t) })), eps: eps, updated: a.updated || 0 }
+                return { id: Number(id), title: a.title, short: a.short || a.title, themes: [].concat(a.themes.op || [], a.themes.ed || []).map((t) => Object.assign({}, t, { key: songKey(t) })), eps: eps, find: searchText(a.names || known[id], a.title, a.short), updated: a.updated || 0 }
             }).sort((x, y) => String(x.title).localeCompare(String(y.title)))
             pageState.set({ list: list, share: { onEpisode: share.onEpisode, onAnime: share.onAnime, onStart: share.onStart, daily: share.daily, useShared: share.useShared, dbFirst: share.dbFirst, pullStart: share.pullStart, keepAnime: settings.keepAnime, msg: share.msg, busy: sharing } })
         }
