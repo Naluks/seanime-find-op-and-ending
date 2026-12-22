@@ -62,6 +62,9 @@ function init() {
         // per anime: songs you hid, and which single site's list to use ("" = the fullest list)
         const viewPrefs = readStore("viewprefs", null) || {}
         const saveView = () => writeStore("viewprefs", viewPrefs)
+        // songs added by hand (or imported from a backup): kept apart so a new search of the song sites never drops them
+        const manual = readStore("mysongs", null) || {}
+        const saveManual = () => writeStore("mysongs", manual)
         const SITE_ORDER = ["anisongdb", "mal"]
         const SITE_LABEL = { db: "Community database", anisongdb: "AnisongDB", mal: "MyAnimeList" }
         const PICK_ORDER = ["db", "anisongdb", "mal"] // the "Songs from" buttons, after "Best"
@@ -509,6 +512,14 @@ function init() {
             const pv = viewPrefs[id] || {}
             const base0 = pv.pick && d.bySite && d.bySite[pv.pick] ? d.bySite[pv.pick] : d
             const base = { op: base0.op.map(cleanSong), ed: base0.ed.map(cleanSong) }
+            const mine = manual[id]
+            if (mine) {
+                ;["op", "ed"].forEach((k) => {
+                    const have = {}
+                    base[k].forEach((t) => { have[songKey(t)] = 1 })
+                    ;(mine[k] || []).forEach((t) => { const key = songKey(t); if (!have[key]) { have[key] = 1; base[k].push(Object.assign({}, t, { src: "Added by hand" })) } })
+                })
+            }
             if (settings.hideEdSame) {
                 const ops = {}
                 base.op.forEach((t) => { ops[songKey(t)] = 1 })
@@ -1846,7 +1857,7 @@ function init() {
                     const r = a.episodes[n]
                     ;["op", "ed"].forEach((kind) => {
                         const t = r[kind]
-                        if (!t || t.source === "AniSkip") return
+                        if (!t || t.source === "AniSkip" || t.source === "Imported") return
                         if (!(t.startTime >= 0) || !(t.endTime > t.startTime) || t.endTime > 36000) return
                         const sig = t.startTime + "-" + t.endTime
                         const key = sentKey(id, n, kind)
@@ -2043,6 +2054,7 @@ function init() {
                 + ".tag{min-width:3.2rem;text-align:center;padding:.1rem .5rem;border-radius:.4rem;background:#6152df;color:#fff;font-size:.75rem;font-weight:700}"
                 + ".dim{color:#a1a1aa;font-size:.8rem}a{color:#8ab4ff}"
                 + "input[type=checkbox]{width:auto;max-width:none;margin:0 .5rem 0 0;vertical-align:middle}label{display:block;padding:.15rem 0;cursor:pointer}#sh{margin-bottom:1rem}#sh h3{margin:.8rem 0 .2rem}#shmsg{margin-top:.5rem;min-height:1.2em}button:disabled{opacity:.5;cursor:default}"
+                + "select,textarea{padding:.5rem .7rem;border-radius:.6rem;border:1px solid rgba(255,255,255,.12);background:#1f1f23;color:inherit;margin-bottom:.5rem;max-width:26rem;width:100%;font:inherit}textarea{height:5rem;font-size:.75rem}.frm{margin-top:.5rem}.frm input,.frm select,.frm textarea{display:block}.frm input[type=file]{display:none}#add,#bk{margin-bottom:.6rem}"
                 + "button{padding:.3rem .7rem;border-radius:.5rem;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);color:inherit;cursor:pointer;margin:.5rem 0}"
                 + "</style></head><body><h1>Songs database</h1><div class=\"sub\">Openings, endings and skip times saved while you watch. Stored on this computer.</div>"
                 + "<details id=\"sh\"><summary>Community sharing <small>send and download skip times and songs</small></summary>"
@@ -2055,6 +2067,7 @@ function init() {
                 + "<label><input type=\"checkbox\" data-k=\"onStart\">When Seanime starts</label>"
                 + "<label><input type=\"checkbox\" data-k=\"daily\">Once a day while Seanime is open</label>"
                 + "<button data-sh=\"send\">Send now</button> <button data-sh=\"pull\">Download now</button> <button data-sh=\"resend\" title=\"Forget what was already sent and send every saved skip time and song list again (for example after the online tables were emptied)\">Send everything again</button> <button data-sh=\"refreshall\" title=\"Search the songs of every saved anime again and replace the saved lists\">Search every saved anime's songs again</button><div id=\"shmsg\" class=\"dim\"></div></details>"
+                + "<details id=\"add\"><summary>Add a song by hand <small>for a song no site lists</small></summary><div class=\"dim\">Paste the AniList link of the anime (or its number). The song is kept for that anime, shown in its menu, and sent with your other songs when you share.</div><div class=\"frm\"><input id=\"ad-a\" placeholder=\"AniList link or number, like https://anilist.co/anime/21\"><select id=\"ad-k\"><option value=\"op\">Opening</option><option value=\"ed\">Ending</option></select><input id=\"ad-t\" placeholder=\"Song title\"><input id=\"ad-r\" placeholder=\"Artist (optional)\"><input id=\"ad-l\" placeholder=\"YouTube link (optional)\"><input id=\"ad-e\" placeholder=\"Episodes it plays in, like 1-12 or 4,6,8 (optional)\"><button id=\"ad-go\">Add the song</button></div><div id=\"admsg\" class=\"dim\"></div></details><details id=\"bk\"><summary>Backup <small>save or restore your songs and skip times</small></summary><div class=\"dim\">Export saves every saved anime, song and skip time to a file (the text is also shown below, in case the file does not download). Import adds what a file or the pasted text holds; nothing you already have is replaced.</div><div class=\"frm\"><button id=\"bk-out\">Export</button> <button id=\"bk-file\">Import from a file</button><input type=\"file\" id=\"bk-pick\" accept=\".json,application/json\" style=\"display:none\"><textarea id=\"bk-txt\" placeholder=\"The backup text appears here after Export. To import, paste a backup here.\"></textarea><button id=\"bk-in\">Import the text above</button></div><div id=\"bkmsg\" class=\"dim\"></div></details>"
                 + "<input id=\"q\" placeholder=\"Search anime (any language or abbreviation) or song\"><div id=\"out\"></div><script>"
                 + "var D=null,S=null,open={},openEps={};"
                 + "function drawShare(){if(!S)return;var c=document.querySelectorAll('#sh [data-k]');for(var i=0;i<c.length;i++){c[i].checked=!!S[c[i].getAttribute('data-k')];}var m=document.getElementById('shmsg');m.textContent=S.busy?'Working...':(S.msg||'');var b=document.querySelectorAll('#sh [data-sh]');for(var j=0;j<b.length;j++){b[j].disabled=!!S.busy;}}"
@@ -2070,16 +2083,24 @@ function init() {
                 + "if(a.themes.length){h+='<h3>Songs</h3>';a.themes.forEach(function(t){h+='<div class=\"row\"><span class=\"tag\">'+esc(t.label)+'</span><span>'+esc(t.title)+(t.artist?' <span class=\"dim\">- '+esc(t.artist)+'</span>':'')+'</span>'+'<a href=\"#\" data-yt=\"'+esc(t.link||(\'https://www.youtube.com/results?search_query=\'+encodeURIComponent((S&&S.keepAnime===false?\'\':(a.short||a.title)+\' \')+t.title+(t.artist?\' - \'+t.artist:\'\'))))+'\">'+(t.link?'YouTube video':'Search on YouTube')+'</a>'+'<a href=\"#\" class=\"dim\" data-rmsong=\"'+a.id+'|'+esc(t.label)+'|'+esc(t.key)+'\" title=\"Remove this song from the database\">Remove</a>'+'</div>';});}"
                 + "if(a.eps.length){h+='<details class=\"eps\" data-eps=\"'+a.id+'\"'+(openEps[a.id]?' open':'')+'><summary class=\"s2\">Skip times per episode <small>('+a.eps.length+')</small></summary>';a.eps.forEach(function(e){var p=[];if(e.op)p.push('OP '+mm(e.op.startTime)+' - '+mm(e.op.endTime));if(e.ed)p.push('ED '+mm(e.ed.startTime)+' - '+mm(e.ed.endTime));"
                 + "var src=(e.op||e.ed);h+='<div class=\"row\"><span class=\"tag\">Ep '+esc(e.n)+'</span><span>'+p.join('  |  ')+'</span><span class=\"dim\">'+esc(src.source)+' - contributed by '+esc(src.by)+' - '+when(src.at)+'</span></div>';});h+='</details>';}"
-                + "h+='<button data-rm=\"'+a.id+'\">Remove from database</button></details>';});"
+                + "h+='<button data-add=\"'+a.id+'\">Add a song here</button> <button data-rm=\"'+a.id+'\">Remove from database</button></details>';});"
                 + "o.innerHTML=h||'<div class=\"dim\">No match.</div>';}"
                 + "document.getElementById('out').addEventListener('toggle',function(e){var d=e.target;if(d.dataset&&d.dataset.id)open[d.dataset.id]=d.open;if(d.dataset&&d.dataset.eps)openEps[d.dataset.eps]=d.open;},true);"
-                + "document.getElementById('out').addEventListener('click',function(e){var y=e.target.closest('[data-yt]');if(y){e.preventDefault();window.webview.send('sdb:open',{url:y.getAttribute('data-yt')});return;}var r=e.target.closest('[data-rmsong]');if(r){e.preventDefault();if(r.dataset.sure==='1'){window.webview.send('sdb:rmsong',{v:r.getAttribute('data-rmsong')});}else{r.dataset.sure='1';r.textContent='Click again to remove';}return;}var b=e.target.closest('[data-rm]');if(b){if(b.dataset.sure==='1'){window.webview.send('sdb:remove',{id:Number(b.dataset.rm)});}else{b.dataset.sure='1';b.textContent='Click again to remove';}}});"
+                + "document.getElementById('out').addEventListener('click',function(e){var y=e.target.closest('[data-yt]');if(y){e.preventDefault();window.webview.send('sdb:open',{url:y.getAttribute('data-yt')});return;}var r=e.target.closest('[data-rmsong]');if(r){e.preventDefault();if(r.dataset.sure==='1'){window.webview.send('sdb:rmsong',{v:r.getAttribute('data-rmsong')});}else{r.dataset.sure='1';r.textContent='Click again to remove';}return;}var ad=e.target.closest('[data-add]');if(ad){document.getElementById('ad-a').value=ad.getAttribute('data-add');var dd=document.getElementById('add');dd.open=true;dd.scrollIntoView();document.getElementById('ad-t').focus();return;}var b=e.target.closest('[data-rm]');if(b){if(b.dataset.sure==='1'){window.webview.send('sdb:remove',{id:Number(b.dataset.rm)});}else{b.dataset.sure='1';b.textContent='Click again to remove';}}});"
                 + "document.getElementById('q').addEventListener('input',draw);"
-                + "window.webview.on('sdb:data',function(d){D=d.list;S=d.share;draw();drawShare();});window.webview.send('sdb:ready',{});"
+                + "function gv(i){return document.getElementById(i).value}"
+                + "var T=null,lastN=0,lastOk=0;"
+                + "function toolDraw(){if(!T)return;document.getElementById('admsg').textContent=T.add||'';document.getElementById('bkmsg').textContent=T.bk||'';if(T.okn&&T.okn!==lastOk){lastOk=T.okn;['ad-t','ad-r','ad-l','ad-e'].forEach(function(i){document.getElementById(i).value=''});}if(T.n&&T.n!==lastN&&T.text){lastN=T.n;document.getElementById('bk-txt').value=T.text;try{var u=URL.createObjectURL(new Blob([T.text],{type:'application/json'}));var a=document.createElement('a');a.href=u;a.download='find-op-and-end-backup.json';document.body.appendChild(a);a.click();document.body.removeChild(a);setTimeout(function(){URL.revokeObjectURL(u)},4000);}catch(e){}}}"
+                + "document.getElementById('ad-go').addEventListener('click',function(){window.webview.send('sdb:addsong',{a:gv('ad-a'),k:gv('ad-k'),t:gv('ad-t'),r:gv('ad-r'),l:gv('ad-l'),e:gv('ad-e')});});"
+                + "document.getElementById('bk-out').addEventListener('click',function(){window.webview.send('sdb:export',{});});"
+                + "document.getElementById('bk-in').addEventListener('click',function(){window.webview.send('sdb:import',{text:gv('bk-txt')});});"
+                + "document.getElementById('bk-file').addEventListener('click',function(){document.getElementById('bk-pick').click();});"
+                + "document.getElementById('bk-pick').addEventListener('change',function(e){var f=e.target.files&&e.target.files[0];if(!f)return;var r=new FileReader();r.onload=function(){document.getElementById('bk-txt').value=String(r.result||'');window.webview.send('sdb:import',{text:String(r.result||'')});};r.readAsText(f);e.target.value='';});"
+                + "window.webview.on('sdb:data',function(d){D=d.list;S=d.share;T=d.tool;draw();drawShare();toolDraw();});window.webview.send('sdb:ready',{});"
                 + "</script></body></html>"
         }
         wv.setContent(() => pageHtml())
-        const pageState = ctx.state({ list: [], share: {} })
+        const pageState = ctx.state({ list: [], share: {}, tool: {} })
         wv.channel.sync("sdb:data", pageState)
         function pushPage() {
             const d = dbRead()
@@ -2089,7 +2110,7 @@ function init() {
                 const eps = Object.keys(a.episodes).map((n) => ({ n: Number(n), op: a.episodes[n].op || null, ed: a.episodes[n].ed || null })).sort((x, y) => x.n - y.n)
                 return { id: Number(id), title: a.title, short: a.short || a.title, themes: [].concat(a.themes.op || [], a.themes.ed || []).map((t) => Object.assign({}, t, { key: songKey(t) })), eps: eps, find: searchText(a.names || known[id], a.title, a.short), updated: a.updated || 0 }
             }).sort((x, y) => String(x.title).localeCompare(String(y.title)))
-            pageState.set({ list: list, share: { onEpisode: share.onEpisode, onAnime: share.onAnime, onStart: share.onStart, daily: share.daily, useShared: share.useShared, dbFirst: share.dbFirst, pullStart: share.pullStart, keepAnime: settings.keepAnime, msg: share.msg, busy: sharing } })
+            pageState.set({ list: list, share: { onEpisode: share.onEpisode, onAnime: share.onAnime, onStart: share.onStart, daily: share.daily, useShared: share.useShared, dbFirst: share.dbFirst, pullStart: share.pullStart, keepAnime: settings.keepAnime, msg: share.msg, busy: sharing }, tool: { add: tool.add, bk: tool.bk, okn: tool.okn, n: tool.n, text: exportText } })
         }
         wv.channel.on("sdb:ready", () => pushPage())
         wv.channel.on("sdb:open", async (p) => {
@@ -2134,6 +2155,10 @@ function init() {
                 a.themes[k] = list
             })
             dbWrite(d)
+            if (manual[id]) {
+                ;["op", "ed"].forEach((k) => { if (kinds.indexOf(k) >= 0) manual[id][k] = (manual[id][k] || []).filter((t) => songKey(t) !== key) })
+                saveManual()
+            }
             const left = (a.themes.op || []).concat(a.themes.ed || []).some((t) => songKey(t) === key)
             if (!left) {
                 const pv = viewPrefs[id] = viewPrefs[id] || { hide: [], pick: "" }
@@ -2142,6 +2167,93 @@ function init() {
                 saveView()
             }
             if (states[id]) { bump(); scheduleBar(0, true) }
+        })
+        // ---- add a song by hand, and the backup (export / import)
+        const tool = { add: "", bk: "", okn: 0, n: 0 }
+        let exportText = ""
+        const toolSay = (kind, text, ok) => { tool[kind] = text; if (ok) tool.okn++; pushPage() }
+        // puts one song at the end of an opening or ending list of a saved anime (and into the hand-made store); false when it is already there
+        function addSongTo(d, id, kind, song) {
+            const e = d.anime[String(id)]
+            const list = e.themes[kind] = e.themes[kind] || []
+            const key = songKey(song)
+            if (list.some((t) => songKey(t) === key)) return false
+            const item = { label: (kind === "op" ? "OP " : "ED ") + (list.length + 1), title: clean(song.title).slice(0, 200), artist: clean(song.artist).slice(0, 200), link: /^https?:\/\//i.test(clean(song.link)) ? clean(song.link).slice(0, 300) : "", ranges: (song.ranges || []).slice(0, 40) }
+            list.push(item)
+            const m = manual[id] = manual[id] || { op: [], ed: [] }
+            m[kind] = m[kind] || []
+            if (!m[kind].some((t) => songKey(t) === key)) m[kind].push({ label: item.label, title: item.title, artist: item.artist, link: item.link, ranges: item.ranges })
+            e.updated = Date.now()
+            return true
+        }
+        wv.channel.on("sdb:addsong", (p) => {
+            p = p || {}
+            const raw = clean(p.a)
+            const m = raw.match(/anime\/(\d+)/) || raw.match(/^(\d+)$/)
+            const id = m ? Number(m[1]) : 0
+            const title = clean(p.t)
+            const kind = p.k === "ed" ? "ed" : "op"
+            const link = clean(p.l)
+            if (!id) return toolSay("add", "Paste the AniList link of the anime, or its number.")
+            if (!title) return toolSay("add", "Write the song title.")
+            if (link && !/^https?:\/\/\S+$/i.test(link)) return toolSay("add", "The video link must start with http:// or https://")
+            const d = dbRead()
+            if (!d.anime[String(id)]) {
+                const media = mediaFor(id)
+                if (!media) return toolSay("add", "Could not find an anime with that number on AniList.")
+                dbEntry(d, media)
+            }
+            const added = addSongTo(d, id, kind, { title: title, artist: clean(p.r), link: link, ranges: parseRange(p.e) })
+            if (!added) return toolSay("add", "That song is already in the " + (kind === "op" ? "openings" : "endings") + " of " + d.anime[String(id)].title + ".")
+            dbWrite(d)
+            saveManual()
+            if (states[id]) { bump(); scheduleBar(0, true) }
+            toolSay("add", "Added \"" + title + "\" to " + d.anime[String(id)].title + ". It is sent with your songs when you share (Send now).", true)
+        })
+        wv.channel.on("sdb:export", () => {
+            const d = dbRead()
+            const out = {}
+            Object.keys(d.anime).forEach((id) => { const a = Object.assign({}, d.anime[id]); delete a.manual; out[id] = a })
+            exportText = JSON.stringify({ app: "find-op-and-end", version: 1, exported: new Date().toISOString(), anime: out })
+            tool.n++
+            tool.bk = "Exported " + Object.keys(out).length + " anime."
+            pushPage()
+            ctx.setTimeout(() => { exportText = ""; pushPage() }, 4000)
+        })
+        wv.channel.on("sdb:import", (p) => {
+            let data = null
+            try { data = JSON.parse(clean(p && p.text)) } catch (e) { data = null }
+            if (!data || data.app !== "find-op-and-end" || !data.anime || typeof data.anime !== "object") return toolSay("bk", "That is not a backup made by this plugin.")
+            const d = dbRead()
+            let newAnime = 0, songs = 0, times = 0
+            Object.keys(data.anime).slice(0, 5000).forEach((id) => {
+                const src = data.anime[id]
+                const n = Number(id)
+                if (!n || !src || typeof src !== "object") return
+                if (!d.anime[String(n)]) { d.anime[String(n)] = { title: clean(src.title) || ("Anime " + n), malId: Number(src.malId) || 0, themes: { op: [], ed: [] }, episodes: {}, updated: 0 }; newAnime++ }
+                const e = d.anime[String(n)]
+                if (!e.short && src.short) e.short = clean(src.short)
+                if (!(e.names && e.names.length) && Array.isArray(src.names)) e.names = src.names.map(clean).slice(0, 12)
+                ;["op", "ed"].forEach((k) => { ((src.themes && src.themes[k]) || []).slice(0, 60).forEach((t) => { if (t && clean(t.title) && addSongTo(d, n, k, t)) songs++ }) })
+                Object.keys(src.episodes || {}).slice(0, 2000).forEach((ep) => {
+                    const r = src.episodes[ep] || {}
+                    const mine = e.episodes[ep] = e.episodes[ep] || {}
+                    ;["op", "ed"].forEach((k) => {
+                        const t = r[k]
+                        if (mine[k] || !t || !(t.startTime >= 0) || !(t.endTime > t.startTime) || t.endTime > 36000) return
+                        // times from other people stay yours to use, but are not sent again under your name
+                        mine[k] = Object.assign({}, t, t.by && t.by !== contributor() ? { source: "Imported" } : {})
+                        times++
+                    })
+                    if (!mine.op && !mine.ed) delete e.episodes[ep]
+                })
+                e.updated = Date.now()
+            })
+            dbWrite(d)
+            saveManual()
+            tool.bk = "Imported " + newAnime + " new anime, " + songs + " songs and " + times + " skip times. Nothing you already had was replaced."
+            tool.okn++
+            pushPage()
         })
         wv.channel.on("sdb:remove", (p) => {
             const d = dbRead()

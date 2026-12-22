@@ -39,6 +39,10 @@ Open **Songs database** in the sidebar and expand **Community sharing**. Everyth
 - **Song lists, majority and reports:** every contributor's song list for an anime is kept separately (table `song_lists`, created with `supabase-setup.sql`). When the community songs are used, a song stays when most of the lists have it, and a song that 3 different people marked as wrong on the website is left out. The website shows the same combined list, with a **Report wrong** button on each song. Until `supabase-setup.sql` has been run in Supabase, the plugin keeps using the old single-list table and the website shows no Report buttons.
 - The data lives in a free Supabase database. The plugin holds only its public key, which can add entries and read them, but not change or delete anything.
 
+### Add songs and back up
+- On the Songs database page, **Add a song by hand** adds a song no site lists to any anime (also with the *Add a song here* button under each anime).
+- **Backup** exports every saved anime, song and skip time, and imports them again on another computer. Nothing you already have is replaced.
+
 ### Song sources
 - Each anime menu has a **Songs from** row: *Best* (the fullest list), *Community database*, *AnisongDB* or *MyAnimeList*. Your choice is remembered per anime.
 
@@ -110,6 +114,7 @@ The same songs and the same community database, in your browser: the [**browser 
 > Older designs are saved in the `backups` folder: the add-on's first design, the website's first design (the one the site uses), and a minimal website design that was tried.
 
 ## Changelog
+- **2.15.0** - New on the Songs database page: **Add a song by hand** (paste the AniList link, pick opening or ending, title, artist, optional video link and episodes; it is kept, shown in the anime's menu, and sent with your songs) and **Backup** (Export to a file, Import from a file or pasted text; nothing you already have is replaced, and times from other people are not sent again under your name).
 - **2.14.0** - The menu's "Songs from" line is now a row of buttons like the browser add-on: **Best**, **Community database**, **AnisongDB** and **MyAnimeList**. Pressing one that was not asked yet looks it up right then. A list taken from the community database is not saved or sent again as your own.
 - **2.13.0** - The search box on the Songs database page now finds an anime by its English, romaji or Japanese name, its AniList synonyms, and abbreviations made from the title (for example "tensura" or "sao"), as well as by anime, song or artist. Accents and spacing are ignored.
 - **2.12.0** - The community database is asked first for songs (switch: Songs database page, Community sharing, "Look for songs in the community database first"); the song sites are only asked when it has none. Text MyAnimeList adds after an artist ("(eps 4,6,8) More Videos Episode Videos...") is removed without cutting the artist name. New tray options: **Show which episodes each song plays in**, and **Hide an ending that is the same song as an opening** (an opening used again as ED 1 in the first episode).
