@@ -63,7 +63,10 @@ function init() {
         const viewPrefs = readStore("viewprefs", null) || {}
         const saveView = () => writeStore("viewprefs", viewPrefs)
         const SITE_ORDER = ["anisongdb", "mal"]
-        const SITE_LABEL = { anisongdb: "AnisongDB", mal: "MyAnimeList" }
+        const SITE_LABEL = { db: "Community database", anisongdb: "AnisongDB", mal: "MyAnimeList" }
+        const PICK_ORDER = ["db", "anisongdb", "mal"] // the "Songs from" buttons, after "Best"
+        // true when the list on screen is the user's own search (not just the community's list), so it may be saved and shared
+        const isMine = (id, s) => { const pv = viewPrefs[id] || {}; return pv.pick ? pv.pick !== "db" : !(s && s.data && s.data.fromDb) }
         function reportText(report) {
             let text = ""
             for (let i = 0; i < report.length; i++) text += (i ? " · " : "") + report[i].name + " " + report[i].state
@@ -515,7 +518,7 @@ function init() {
             ;(pv.hide || []).forEach((k) => { hide[k] = 1 })
             let hidden = 0
             const keep = (l) => l.filter((t) => { if (hide[songKey(t)]) { hidden++; return false } return true })
-            const sites = d.bySite ? SITE_ORDER.filter((k) => d.bySite[k]) : []
+            const sites = d.bySite ? PICK_ORDER.filter((k) => d.bySite[k]) : []
             // what is left is numbered again from 1 (OP 1, OP 2, ... ED 1, ED 2, ...)
             const number = (l, prefix) => keep(l).map((t, i) => Object.assign({}, t, { label: prefix + (i + 1) }))
             return { op: number(base.op, "OP "), ed: number(base.ed, "ED "), hidden: hidden, pick: base0 === d ? "" : pv.pick, sites: sites }
@@ -542,6 +545,14 @@ function init() {
             return sharedSongs(anilistId).then((sg) => sg || fallback(), () => fallback())
         }
         // the community database answers first when it has the songs; the song sites are asked only when it has none
+        // one list for the "Songs from" buttons: the community database, AnisongDB or MyAnimeList; null when it has nothing
+        function loadSite(s, id, site) {
+            if (site === "db") {
+                return sharedSongs(Number(id)).then((sg) => (sg && songCount(sg) ? { op: dedupeSongs(sg.op, "OP ", "Community database"), ed: dedupeSongs(sg.ed, "ED ", "Community database") } : null), () => null)
+            }
+            if (!settings.src[site]) return Promise.resolve(null)
+            return themes(s.malId, s.names || [s.title], Number(id)).then((res) => (res && res.bySite && res.bySite[site]) || null, () => null)
+        }
         function themesFull(malId, names, anilistId) {
             if (share.dbFirst && anilistId) {
                 return sharedSongs(anilistId).then((sg) => sg, () => null).then((sg) => {
@@ -650,7 +661,7 @@ function init() {
             linkRunning = false
             try {
                 const k = Object.keys(states).find((x) => states[x] === s)
-                if (k && !(s.data && s.data.fromDb)) dbSaveThemes({ id: Number(k), idMal: s.malId, title: { userPreferred: s.title } }, shown(Number(k), s))
+                if (k && isMine(Number(k), s)) dbSaveThemes({ id: Number(k), idMal: s.malId, title: { userPreferred: s.title } }, shown(Number(k), s))
             }
             catch (e) {}
         }
@@ -1091,6 +1102,8 @@ function init() {
             + ".fop-yt{flex:none;font-size:.72rem;color:rgba(255,255,255,.55);text-decoration:underline}"
             + ".fop-hide{font-size:.68rem;color:rgba(255,255,255,.45);cursor:pointer;padding:0 .2rem}.fop-hide:hover{color:#fca5a5;text-decoration:underline}.fop-sep{height:1px;background:rgba(255,255,255,.1);margin:.3rem 0}"
             + ".fop-act{padding:.5rem .6rem;border-radius:.5rem;cursor:pointer;font-size:.8rem;color:rgba(255,255,255,.75)}.fop-act:hover{background:rgba(255,255,255,.08);color:#fff}"
+            + ".fop-pick{display:flex;flex-wrap:wrap;gap:.3rem;align-items:center;padding:.4rem .6rem;font-size:.75rem;color:rgba(255,255,255,.6)}"
+            + ".fop-chip{padding:.2rem .55rem;border:1px solid rgba(255,255,255,.25);border-radius:3px;cursor:pointer;color:rgba(255,255,255,.85)}.fop-chip:hover{background:rgba(255,255,255,.1)}.fop-chip.fop-on{border-color:#fff;color:#fff;background:rgba(255,255,255,.14);font-weight:600}.fop-chip.fop-none{opacity:.45}"
             + ".fop-warn{padding:.6rem;font-size:.78rem;color:#fbbf24}.fop-err{padding:.6rem;font-size:.78rem;color:#f87171}"
             + "</style>"
 
@@ -1117,8 +1130,13 @@ function init() {
                 if (kind !== "op") v.ed.forEach((t) => rows.push(one(t)))
                 if (s.linkProblem && rows.length && !rows.some((r) => r.indexOf("Open the video") > -1)) rows.push("<div class=\"fop-s\" style=\"padding:.4rem .6rem\">Could not look the videos up (" + esc(s.linkProblem.slice(0, 160)) + "), so the rows open a YouTube search.</div>")
                 body = rows.length ? rows.join("") : "<div class=\"fop-s\" style=\"padding:.6rem\">" + (v.hidden ? "Every song of this anime is hidden." : "No openings or endings are listed for this anime.") + "</div>"
-                if (v.sites.length > 1 || v.hidden) body += "<div class=\"fop-sep\"></div>"
-                if (v.sites.length > 1) body += "<div class=\"fop-act\" data-fop-act=\"pick\" data-fop-arg=\"" + id + "\" title=\"Click to switch to the next site\">Songs from: " + (v.pick ? esc(SITE_LABEL[v.pick]) + " only" : "the fullest list (automatic)") + "  (click to change)</div>"
+                body += "<div class=\"fop-sep\"></div>"
+                {
+                    const have = (s.data && s.data.bySite) || {}
+                    const chip = (key, label, on) => "<span class=\"fop-chip" + (on ? " fop-on" : "") + ((key && !have[key] && s.noSite && s.noSite[key]) ? " fop-none" : "") + "\" data-fop-act=\"pick\" data-fop-arg=\"" + id + "|" + key + "\" title=\"" + (key && !have[key] ? "Look it up" : "Show this list") + "\">" + label + "</span>"
+                    body += "<div class=\"fop-pick\">Songs from:" + chip("", "Best", !v.pick) + PICK_ORDER.map((k) => chip(k, SITE_LABEL[k], v.pick === k)).join("") + "</div>"
+                    if (s.pickNote) body += "<div class=\"fop-s\" style=\"padding:0 .6rem .4rem\">" + esc(s.pickNote) + "</div>"
+                }
                 if (v.hidden) body += "<div class=\"fop-act\" data-fop-act=\"unhide\" data-fop-arg=\"" + id + "\">Show the " + v.hidden + " hidden song" + (v.hidden === 1 ? "" : "s") + "</div>"
                 if (s.skip && (s.skip.op.length || s.skip.ed.length)) {
                     const bits = []
@@ -1539,19 +1557,34 @@ function init() {
                 if (!id || !s || !s.data) return
                 const pv = viewPrefs[id] = viewPrefs[id] || { hide: [], pick: "" }
                 pv.hide = pv.hide || []
+                const finish = () => {
+                    saveView()
+                    try { if (isMine(id, s)) dbSaveThemes({ id: id, idMal: s.malId, title: { userPreferred: s.title }, short: shortName(s.names, s.title), names: s.names }, shown(id, s)) } catch (e) {}
+                    resolveLinks(s)
+                    bump()
+                    scheduleBar(0, true)
+                    pushPage()
+                }
                 if (act === "hide") { const key = arg.slice(cut + 1); if (key && pv.hide.indexOf(key) < 0) pv.hide.push(key) }
                 else if (act === "unhide") pv.hide = []
                 else {
-                    const opts = [""].concat(shown(id, s).sites)
-                    const at = opts.indexOf(pv.pick || "")
-                    pv.pick = opts[(at + 1) % opts.length]
+                    const site = cut < 0 ? "" : arg.slice(cut + 1)
+                    s.pickNote = ""
+                    const tok = s.pickTok = (s.pickTok || 0) + 1 // a late answer for an older click must not change what was clicked since
+                    if (site && !(s.data.bySite && s.data.bySite[site])) {
+                        // not asked yet: look it up now, then show it
+                        loadSite(s, id, site).then((list) => {
+                            if (list) s.data.bySite = Object.assign({}, s.data.bySite, { [site]: list })
+                            if (tok !== s.pickTok) { if (list) { bump(); scheduleBar(0, true) } return }
+                            if (list) pv.pick = site
+                            else { pv.pick = ""; s.noSite = Object.assign({}, s.noSite, { [site]: true }); s.pickNote = (SITE_LABEL[site] || site) + " has no songs for this anime" + (site !== "db" && !settings.src[site] ? " (it is switched off in the tray)" : "") + "." }
+                            finish()
+                        })
+                        return
+                    }
+                    pv.pick = site
                 }
-                saveView()
-                try { dbSaveThemes({ id: id, idMal: s.malId, title: { userPreferred: s.title }, short: shortName(s.names, s.title), names: s.names }, shown(id, s)) } catch (e) {}
-                resolveLinks(s)
-                bump()
-                scheduleBar(0, true)
-                pushPage()
+                finish()
                 return
             }
             if (act === "retry") {
