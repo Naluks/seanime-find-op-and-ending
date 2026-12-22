@@ -1,0 +1,47 @@
+{
+    "id": "find-op-and-end",
+    "name": "Find OP and END",
+    "version": "2.14.0",
+    "manifestURI": "https://raw.githubusercontent.com/Naluks/seanime-find-op-and-ending/main/find-op-and-end.json",
+    "language": "javascript",
+    "type": "plugin",
+    "description": "Adds an OP / ED button with a menu of every opening and ending (song, artist, video link), fills in missing skip times from AniSkip, Open Anime Timestamps or your own Songs database, and keeps that database on a page of its own.",
+    "author": "Naluks",
+    "icon": "https://raw.githubusercontent.com/Naluks/seanime-find-op-and-ending/main/icon.png",
+    "website": "https://github.com/Naluks/seanime-find-op-and-ending",
+    "readme": "https://raw.githubusercontent.com/Naluks/seanime-find-op-and-ending/main/README.md",
+    "notes": "Songs come from MyAnimeList (through Jikan, AnimeThemes or the MyAnimeList page itself) with anitousen.com as the last backup. Skip times come from AniSkip, with Open Anime Timestamps as a backup. Anime without a MyAnimeList id on AniList can't be looked up.",
+    "lang": "multi",
+    "payloadURI": "https://raw.githubusercontent.com/Naluks/seanime-find-op-and-ending/main/code.js",
+    "plugin": {
+        "version": "1",
+        "permissions": {
+            "scopes": [
+                "playback",
+                "storage",
+                "anilist",
+                "database"
+            ],
+            "allow": {
+                "networkAccess": {
+                    "allowedDomains": [
+                        "api.aniskip.com",
+                        "myanimelist.net",
+                        "raw.githubusercontent.com",
+                        "www.youtube.com",
+                        "pipedapi.kavin.rocks",
+                        "api.piped.private.coffee",
+                        "ycqkuszusmaivnjydocw.supabase.co",
+                        "anisongdb.com"
+                    ]
+                },
+                "unsafeFlags": [
+                    {
+                        "flag": "dom-script-manipulation",
+                        "reason": "Needed to run a small script on the page so the OP / ED button and its menu react on the first click."
+                    }
+                ]
+            }
+        }
+    }
+}

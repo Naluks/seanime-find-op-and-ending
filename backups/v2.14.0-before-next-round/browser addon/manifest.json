@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Seanime Songs",
+  "version": "1.2.0",
+  "description": "Shows the openings and endings of the anime you are looking at, with YouTube links, and adds them to the community songs database used by the Find OP and END plugin for Seanime.",
+  "icons": { "16": "icon.png", "48": "icon.png", "128": "icon.png" },
+  "action": { "default_title": "Seanime Songs", "default_popup": "popup.html", "default_icon": "icon.png" },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "permissions": ["storage", "activeTab", "scripting", "tabCapture"],
+  "host_permissions": [
+    "https://graphql.anilist.co/*",
+    "https://anilist.co/*",
+    "https://myanimelist.net/*",
+    "https://anisongdb.com/*",
+    "https://api.audd.io/*",
+    "https://*.acrcloud.com/*",
+    "https://ycqkuszusmaivnjydocw.supabase.co/*"
+  ]
+}
