@@ -103,7 +103,7 @@ Open **Songs database** in the sidebar and expand **Community sharing**. Everyth
 
 The same songs and the same community database, in your browser: the [**browser addon**](https://github.com/Naluks/seanime-find-op-and-ending/tree/main/browser%20addon) folder holds an extension for Chrome, Brave and Edge. Open an anime page on AniList, MyAnimeList or any other site and it shows the openings and endings with YouTube links, and adds what it finds to the database. A **What song is this?** button listens to the tab and tells you the anime and OP/ED. See that folder's README to install it.
 
-> The previous designs of the website and the add-on are saved in the `backups` folder.
+> Older designs are saved in the `backups` folder: the add-on's first design, the website's first design (the one the site uses), and a minimal website design that was tried.
 
 ## Changelog
 - **2.12.0** - The community database is asked first for songs (switch: Songs database page, Community sharing, "Look for songs in the community database first"); the song sites are only asked when it has none. Text MyAnimeList adds after an artist ("(eps 4,6,8) More Videos Episode Videos...") is removed without cutting the artist name. New tray options: **Show which episodes each song plays in**, and **Hide an ending that is the same song as an opening** (an opening used again as ED 1 in the first episode).
