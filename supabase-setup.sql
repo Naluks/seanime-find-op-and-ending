@@ -136,3 +136,26 @@ revoke all on function public.purge_song(bigint, text) from public, anon;
 -- A searchable text copy of every saved song list.
 -- ------------------------------------------------------------------
 alter table public.song_lists add column if not exists songs_text text generated always as (lower(themes::text)) stored;
+
+-- ---------------------------------------------------------------------------
+-- Extra opening / ending chapters (a second opening, an ending in two parts, ...).
+-- The main opening and ending stay in skip_times (that is what the website shows); everything else goes here
+-- and is only used by the plugin, one skip button per chapter.
+create table if not exists public.skip_parts (
+  anilist_id bigint not null,
+  episode    numeric not null,
+  kind       text   not null check (kind in ('op','ed')),
+  start_time numeric not null,
+  end_time   numeric not null,
+  duration   numeric,
+  name       text,
+  by_name    text   not null,
+  created_at timestamptz not null default now(),
+  primary key (anilist_id, episode, kind, start_time, by_name)
+);
+alter table public.skip_parts enable row level security;
+drop policy if exists "read skip_parts" on public.skip_parts;
+drop policy if exists "add skip_parts"  on public.skip_parts;
+create policy "read skip_parts" on public.skip_parts for select to anon using (true);
+create policy "add skip_parts"  on public.skip_parts for insert to anon with check (end_time > start_time and end_time < 36000 and length(by_name) < 80);
+create index if not exists skip_parts_created on public.skip_parts (created_at);

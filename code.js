@@ -42,6 +42,9 @@ function init() {
         const writeStore = (key, value) => { try { $storage.set(key, value) } catch (e) {} }
 
         const saved = readStore("settings", null) || {}
+        // chapter names that are filled in the first time (and by the "Default" buttons in the player Preferences)
+        const CH_DEF = { op: "Opening, OP", ed: "Ending, ED", ignore: "Recap, Preview, Next Episode, Eyecatch" }
+        const chFresh = !saved.chDefV && !clean(saved.chOp) && !clean(saved.chEd) && !clean(saved.chIgnore)
         const settings = {
             button: saved.button !== false, // the OP / ED button on anime pages
             skip: saved.skip !== false,     // fill in missing skip times
@@ -57,10 +60,13 @@ function init() {
             showEps: saved.showEps === true,      // show which episodes a song plays in
             hideEdSame: saved.hideEdSame === true, // hide an ending that is the same song as an opening
             src: Object.assign({ anisongdb: true, mal: true }, saved.src || {}), // song sites that are searched
-            chOp: clean(saved.chOp),     // extra chapter names that mean an opening (comma separated)
-            chEd: clean(saved.chEd),     // extra chapter names that mean an ending
-            chIgnore: clean(saved.chIgnore), // chapter names that are never an opening or an ending
+            chDefV: 1,
+            chOp: chFresh ? CH_DEF.op : clean(saved.chOp),     // extra chapter names that mean an opening (comma separated)
+            chEd: chFresh ? CH_DEF.ed : clean(saved.chEd),     // extra chapter names that mean an ending
+            chIgnore: chFresh ? CH_DEF.ignore : clean(saved.chIgnore), // chapter names that are never an opening or an ending
             chBuiltin: saved.chBuiltin !== false, // also use the built-in chapter names
+            nameOp: clean(saved.nameOp).slice(0, 40), // name of the opening you mark by hand ("" = Opening)
+            nameEd: clean(saved.nameEd).slice(0, 40), // name of the ending you mark by hand ("" = Ending)
         }
         const saveSettings = () => writeStore("settings", settings)
         // per anime: songs you hid, and which single site's list to use ("" = the fullest list)
@@ -824,16 +830,33 @@ function init() {
             dbWrite(d)
         }
         // keeps what a source found for one episode; never overwrites a time already stored
-        function dbSaveTimes(media, epNum, op, ed, source, duration, force) {
+        function dbSaveTimes(media, epNum, op, ed, source, duration, force, names) {
             if (!media || !(epNum > 0) || (!op && !ed)) return
             const d = dbRead()
             const e = dbEntry(d, media)
             const rec = e.episodes[String(epNum)] || {}
             let changed = false
-            const stamp = (t) => ({ startTime: Math.round(t.startTime * 10) / 10, endTime: Math.round(t.endTime * 10) / 10, source: source, by: contributor(), at: Date.now(), duration: duration > 60 ? Math.round(duration) : 0 })
-            if (op && (force || !rec.op)) { rec.op = stamp(op); changed = true }
-            if (ed && (force || !rec.ed)) { rec.ed = stamp(ed); changed = true }
+            const stamp = (t, k) => { const x = { startTime: Math.round(t.startTime * 10) / 10, endTime: Math.round(t.endTime * 10) / 10, source: source, by: contributor(), at: Date.now(), duration: duration > 60 ? Math.round(duration) : 0 }; if (names && names[k]) x.name = clean(names[k]).slice(0, 40); return x }
+            if (op && (force || !rec.op)) { rec.op = stamp(op, "op"); changed = true }
+            if (ed && (force || !rec.ed)) { rec.ed = stamp(ed, "ed"); changed = true }
             if (!changed) return
+            e.episodes[String(epNum)] = rec
+            e.updated = Date.now()
+            dbWrite(d)
+        }
+        // the other opening / ending chapters of an episode (a second opening, a long ending in two parts, ...), kept apart from the main one
+        function dbSaveParts(media, epNum, parts, duration) {
+            if (!media || !(epNum > 0)) return
+            const d = dbRead()
+            const e = dbEntry(d, media)
+            const rec = e.episodes[String(epNum)] || {}
+            const keep = (rec.parts || []).filter((p) => p && p.source !== "Video chapters")
+            const add = (parts || []).map((p) => ({ kind: p.kind, name: clean(p.name).slice(0, 60), startTime: Math.round(p.startTime * 10) / 10, endTime: Math.round(p.endTime * 10) / 10, source: "Video chapters", by: contributor(), at: Date.now(), duration: duration > 60 ? Math.round(duration) : 0 }))
+            const same = JSON.stringify(keep.concat(add).map((p) => [p.kind, p.startTime, p.endTime, p.source])) === JSON.stringify((rec.parts || []).map((p) => [p.kind, p.startTime, p.endTime, p.source]))
+            if (same) return
+            const next = keep.concat(add)
+            if (next.length) rec.parts = next; else delete rec.parts
+            if (!rec.op && !rec.ed && !rec.parts) return
             e.episodes[String(epNum)] = rec
             e.updated = Date.now()
             dbWrite(d)
@@ -901,13 +924,48 @@ function init() {
                     if (last && chapterBase(last.t) === chapterBase(x.t) && x.start - last.end <= 2 && x.start >= last.start) last.end = Math.max(last.end, x.end)
                     else out.push({ t: x.t, start: x.start, end: x.end })
                 })
-                const hit = out.find((x) => x.end - x.start >= 10 && (!maxLen || x.end - x.start <= maxLen))
-                return hit ? { startTime: hit.start, endTime: hit.end } : null
+                // every chapter that can be an opening / ending, the one closest to a normal length (about 1:30) first
+                const hits2 = out.filter((x) => x.end - x.start >= 10 && (!maxLen || x.end - x.start <= maxLen))
+                    .map((x) => ({ name: x.t, startTime: x.start, endTime: x.end }))
+                const best2 = hits2.slice().sort((a, b) => Math.abs((a.endTime - a.startTime) - 90) - Math.abs((b.endTime - b.startTime) - 90) || a.startTime - b.startTime)[0]
+                return best2 ? { first: best2, all: hits2 } : null
             }
-            return { op: find("op", 480), ed: find("ed", 0) }
+            const fo = find("op", 480), fe = find("ed", 0)
+            const iv = (f) => f ? { startTime: f.first.startTime, endTime: f.first.endTime } : null
+            return {
+                op: iv(fo), ed: iv(fe),
+                opAll: fo ? fo.all : [], edAll: fe ? fe.all : [],
+                // every chapter with what it counts as, for the chapter list in the player Preferences
+                chapters: spans.map((x) => ({ name: x.t, start: x.start, end: x.end, kind: x.kind, ignored: !!(ignoreRe && ignoreRe.test(x.t)) })),
+            }
         }
         const chapterOptions = () => ({ op: settings.chOp, ed: settings.chEd, ignore: settings.chIgnore, builtin: settings.chBuiltin })
         let lastRun = ""
+        // ------------------------------------------------------------ several openings / endings in one episode
+        // epWin lists every opening and ending window of the episode that is playing; while it plays, the one the playhead is in
+        // (or the next one) is given to the player, so the Skip button shows up for each of them in turn.
+        let epWin = null
+        const winSig = (x) => x ? Math.round(x.startTime) + "-" + Math.round(x.endTime) : ""
+        function addWindow(kind, iv) {
+            if (!epWin || !iv || !(Number(iv.endTime) > Number(iv.startTime)) || !(Number(iv.startTime) >= 0)) return
+            if (epWin[kind].some((x) => Math.abs(x.startTime - iv.startTime) <= 2 && Math.abs(x.endTime - iv.endTime) <= 2)) return
+            epWin[kind].push({ startTime: Number(iv.startTime), endTime: Number(iv.endTime) })
+        }
+        function stepWindows(t) {
+            try {
+                if (!epWin || !(t >= 0) || (epWin.op.length < 2 && epWin.ed.length < 2)) return
+                const pick = (list) => {
+                    if (!list.length) return null
+                    const L = list.slice().sort((a, b) => a.startTime - b.startTime)
+                    return L.find((x) => t >= x.startTime - 1 && t < x.endTime) || L.find((x) => x.startTime > t) || L[L.length - 1]
+                }
+                const op = pick(epWin.op), ed = pick(epWin.ed)
+                if (winSig(op) === epWin.cur.op && winSig(ed) === epWin.cur.ed) return
+                epWin.cur = { op: winSig(op), ed: winSig(ed) }
+                ctx.videoCore.setSkipData({ op: op ? { interval: { startTime: op.startTime, endTime: op.endTime } } : null, ed: ed ? { interval: { startTime: ed.startTime, endTime: ed.endTime } } : null })
+            }
+            catch (e) {}
+        }
         // ------------------------------------------------------------ marks made by hand
         // marks: the start / end being picked in the episode that is playing
         let marks = { op: { s: null, e: null }, ed: { s: null, e: null } }
@@ -953,7 +1011,8 @@ function init() {
             if (!curInfo) return say("Play an episode first.")
             const iv = { startTime: Math.round(s * 10) / 10, endTime: Math.round(e * 10) / 10 }
             applySkip(kind, iv).catch(() => {})
-            dbSaveTimes(curInfo.media, curInfo.epNum, kind === "op" ? iv : null, kind === "ed" ? iv : null, "Manual", curInfo.dur, true)
+            const nm = {}; nm[kind] = settings[kind === "op" ? "nameOp" : "nameEd"] || KIND_NAME[kind]
+            dbSaveTimes(curInfo.media, curInfo.epNum, kind === "op" ? iv : null, kind === "ed" ? iv : null, "Manual", curInfo.dur, true, nm)
             if (settings.persist) saveManualDefault(curInfo.media, kind, iv)
             marks[kind] = { s: null, e: null }
             manualNow = Object.assign({}, manualNow); manualNow[kind] = iv
@@ -970,6 +1029,9 @@ function init() {
         }
         function manualInput(p) {
             if (!curInfo) return say("Play an episode first.")
+            if (p.opN !== undefined) settings.nameOp = clean(p.opN).trim().slice(0, 40)
+            if (p.edN !== undefined) settings.nameEd = clean(p.edN).trim().slice(0, 40)
+            saveSettings()
             let done = 0
             for (const kind of ["op", "ed"]) {
                 const a = clean(p[kind + "S"]).trim(), b = clean(p[kind + "E"]).trim()
@@ -1031,9 +1093,14 @@ function init() {
             const media = curInfo && curInfo.media
             const e = media && dbRead().anime[String(media.id)]
             const rec = (e && curInfo && e.episodes[String(curInfo.epNum)]) || {}
-            const iv = (x) => x ? { s: x.startTime, e: x.endTime } : null
+            const iv = (x) => x ? { s: x.startTime, e: x.endTime, n: x.name || "" } : null
             const man = (e && e.manual) || {}
+            const ck = curInfo ? chapterKinds(curInfo.rawCh, curInfo.dur, chapterOptions()) : null
             return JSON.stringify({
+                ch: { op: settings.chOp, ed: settings.chEd, ignore: settings.chIgnore, builtin: settings.chBuiltin },
+                chd: CH_DEF,
+                names: { op: settings.nameOp, ed: settings.nameEd },
+                chapters: ck ? ck.chapters.slice(0, 80).map((c) => ({ n: c.name, s: c.start, e: c.end, k: c.kind, i: c.ignored })) : [],
                 epKey: curInfo ? media.id + ":" + curInfo.epNum : "",
                 title: curInfo ? curInfo.title : "",
                 ep: curInfo ? curInfo.epNum : 0,
@@ -1078,6 +1145,22 @@ function init() {
             const hasOp = !!have.op || !!(current && current.op) || !!man0.op
             const hasEd = !!have.ed || !!(current && current.ed) || !!man0.ed
             const dur0 = Number(info.mkvMetadata && info.mkvMetadata.duration) || 0
+            // every opening / ending window of this episode: the video's chapters, the extra ones saved earlier, and the community's
+            epWin = { op: [], ed: [], cur: { op: "", ed: "" } }
+            try {
+                ;["op", "ed"].forEach((k) => {
+                    ;(have[k + "All"] || []).forEach((x) => addWindow(k, x))
+                    if (current && current[k] && current[k].interval) addWindow(k, current[k].interval)
+                    if (man0[k]) addWindow(k, man0[k])
+                })
+                const rec0 = (dbRead().anime[String(media.id)] || { episodes: {} }).episodes[String(epNum)] || {}
+                const durOk = (p) => !(p.duration > 60 && dur0 > 60 && Math.abs(p.duration - dur0) > 6)
+                ;(rec0.parts || []).forEach((p) => { if (p && durOk(p)) addWindow(p.kind === "ed" ? "ed" : "op", p) })
+                if (share.useShared) { const sp = sharedParts(media, epNum, dur0); sp.op.forEach((x) => addWindow("op", x)); sp.ed.forEach((x) => addWindow("ed", x)) }
+                const pk = have.opAll.filter((x) => !have.op || x.startTime !== have.op.startTime).map((x) => ({ kind: "op", name: x.name, startTime: x.startTime, endTime: x.endTime }))
+                    .concat(have.edAll.filter((x) => !have.ed || x.startTime !== have.ed.startTime).map((x) => ({ kind: "ed", name: x.name, startTime: x.startTime, endTime: x.endTime })))
+                dbSaveParts(media, epNum, pk, dur0)
+            } catch (e) { console.log("Find Anime Songs: extra chapters: " + String(e && e.message ? e.message : e)) }
             // what the file or Seanime already knows goes in the database
             try {
                 const known = (kind) => have[kind] ? { t: have[kind], src: "Video chapters" } : current && current[kind] && current[kind].interval ? { t: current[kind].interval, src: "Seanime" } : null
@@ -1137,6 +1220,10 @@ function init() {
                 try { ctx.videoCore.showMessage("Find Anime Songs: no skip times found for this episode (AniSkip, Open Anime Timestamps and your Songs database)", 3500) } catch (e) {}
                 return
             }
+            try {
+                if (op) addWindow("op", op)
+                if (ed) addWindow("ed", ed)
+            } catch (e) {}
             ctx.videoCore.setSkipData({
                 op: op ? { interval: op } : man0.op ? { interval: man0.op } : (current && current.op) || (have.op ? { interval: have.op } : null),
                 ed: ed ? { interval: ed } : man0.ed ? { interval: man0.ed } : (current && current.ed) || (have.ed ? { interval: have.ed } : null),
@@ -1270,7 +1357,7 @@ function init() {
 
         // ------------------------------------------------------------ the page script (clicks are handled in the page, instantly)
         function fopClient() {
-            var VERSION = "7"
+            var VERSION = "8"
             if (window.__fopClient === VERSION) return
             if (typeof window.__fopDispose === "function") { try { window.__fopDispose() } catch (e) {} }
             window.__fopClient = VERSION
@@ -1396,7 +1483,9 @@ function init() {
             var fmRaw = ""
             var armed = ""
             var swallowUntil = 0
-            var fmForm = { opS: "", opE: "", edS: "", edE: "", key: "" }
+            var fmForm = { opS: "", opE: "", edS: "", edE: "", opN: "", edN: "", key: "" }
+            var chForm = {}
+            var chSel = 0
             var fmStyle = document.createElement("style")
             fmStyle.textContent = "html[data-fop-armed] [data-vc-element=\"time-range\"]{outline:2px solid #f59e0b!important;outline-offset:3px;border-radius:.4rem;cursor:crosshair!important}"
             document.head.appendChild(fmStyle)
@@ -1407,6 +1496,7 @@ function init() {
                     if (raw === fmRaw) return false
                     fmRaw = raw
                     FM = raw ? JSON.parse(raw) : null
+                    if (FM && FM.ch) ["op", "ed", "ignore", "builtin"].forEach(function (k) { if (chForm[k] === FM.ch[k]) delete chForm[k] })
                     return true
                 } catch (e) { return false }
             }
@@ -1460,12 +1550,53 @@ function init() {
             function fmEsc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c] }) }
             var KEYS = ["o", "u", "l", "g", "y", "x", "c", "v", "t", "r", "w"]
             function fmIv(x) { return x ? fmMmss(x.s) + " - " + fmMmss(x.e) : "" }
+            function chList(t) { return String(t || "").split(/[,;\n]+/).map(function (x) { return x.trim() }).filter(function (x) { return x }) }
+            function chHas(t, name) { var n = String(name).toLowerCase(); return chList(t).some(function (x) { return x.toLowerCase() === n }) }
+            function chVal(k) { return chForm[k] !== undefined ? chForm[k] : (FM && FM.ch ? FM.ch[k] : "") }
+            function chSend() { send("chnames", JSON.stringify({ op: chVal("op"), ed: chVal("ed"), ignore: chVal("ignore"), builtin: chVal("builtin") !== false })) }
+            // the name goes into one list and leaves the others
+            function chMove(name, to) {
+                ["op", "ed", "ignore"].forEach(function (k) {
+                    var l = chList(chVal(k)).filter(function (x) { return x.toLowerCase() !== name.toLowerCase() })
+                    if (k === to) l.push(name)
+                    chForm[k] = l.join(", ")
+                })
+            }
+            var CH_WORD = { op: "opening", ed: "ending", ignore: "ignore" }
+            function chSection(box, btn, dim) {
+                if (!FM.ch) return ""
+                var card = "display:flex;flex-direction:column;gap:.5rem;padding:.7rem .9rem;border:1px solid rgba(255,255,255,.1);border-radius:.7rem;background:rgba(255,255,255,.03)"
+                var h = "<div style=\"" + card + "\"><div style=\"font-weight:600;color:#e4e4e7\">Video chapter names</div>"
+                h += "<div style=\"" + dim + "\">The opening and ending are read from the chapters inside the video file. A chapter counts when its name contains one of these names as a whole word (separate them with commas). Your names are used before the built-in ones.</div>"
+                var rows = [["op", "Opening names"], ["ed", "Ending names"], ["ignore", "Names to ignore"]]
+                rows.forEach(function (r) {
+                    h += "<div style=\"display:flex;gap:.5rem;align-items:center;flex-wrap:wrap\"><span style=\"min-width:8.5rem\">" + r[1] + "</span><input type=\"text\" data-fm-ch=\"" + r[0] + "\" value=\"" + fmEsc(chVal(r[0])) + "\" style=\"" + box + "flex:1;min-width:12rem\"><button type=\"button\" data-fm-chdef=\"" + r[0] + "\" style=\"" + btn + "padding:.3rem .6rem\">Default</button></div>"
+                })
+                h += "<label style=\"display:flex;gap:.5rem;align-items:center;cursor:pointer\"><input type=\"checkbox\" data-fm-chbuilt" + (chVal("builtin") !== false ? " checked" : "") + "> Also use the built-in names (OP, Opening, ED, Ending, Intro, Credits and words in other languages)</label>"
+                var cs = FM.chapters || []
+                if (chSel >= cs.length) chSel = 0
+                h += "<div style=\"font-weight:600;color:#e4e4e7;margin-top:.3rem\">Chapters of this episode</div>"
+                if (!cs.length) h += "<div style=\"" + dim + "\">" + (FM.title ? "This video has no chapters." : "Play an episode, then open this tab to see its chapters.") + "</div>"
+                else {
+                    h += "<select data-fm-chsel style=\"" + box + "\">" + cs.map(function (c, i) { return "<option value=\"" + i + "\"" + (i === chSel ? " selected" : "") + ">" + fmMmss(c.s) + " - " + fmMmss(c.e) + "  " + fmEsc(c.n) + (c.i ? "  [ignored]" : c.k === "op" ? "  [opening]" : c.k === "ed" ? "  [ending]" : "") + "</option>" }).join("") + "</select>"
+                    var nm = cs[chSel].n
+                    var off = "opacity:.4;cursor:not-allowed;"
+                    h += "<div style=\"display:flex;gap:.5rem;flex-wrap:wrap\">"
+                    ;[["op", "Add as opening"], ["ed", "Add as ending"], ["ignore", "Ignore"]].forEach(function (b) {
+                        var dis = chHas(chVal(b[0]), nm)
+                        h += "<button type=\"button\" data-fm-chadd=\"" + b[0] + "\"" + (dis ? " disabled" : "") + " style=\"" + btn + "padding:.3rem .7rem;" + (dis ? off : "") + "\">" + b[1] + "</button>"
+                    })
+                    h += "</div>"
+                }
+                return h + "</div>"
+            }
             function fmDraw(p, force) {
                 var changed = fmRead()
                 if (!changed && !force) return
-                if (!force && p.contains(document.activeElement) && document.activeElement.tagName === "INPUT" && document.activeElement.type === "text") return
+                if (!force && p.contains(document.activeElement) && (document.activeElement.tagName === "SELECT" || (document.activeElement.tagName === "INPUT" && document.activeElement.type === "text"))) return
                 if (FM && fmForm.key !== FM.epKey) {
-                    fmForm = { opS: FM.saved.op ? fmMmss(FM.saved.op.s) : "", opE: FM.saved.op ? fmMmss(FM.saved.op.e) : "", edS: FM.saved.ed ? fmMmss(FM.saved.ed.s) : "", edE: FM.saved.ed ? fmMmss(FM.saved.ed.e) : "", key: FM.epKey }
+                    fmForm = { opS: FM.saved.op ? fmMmss(FM.saved.op.s) : "", opE: FM.saved.op ? fmMmss(FM.saved.op.e) : "", edS: FM.saved.ed ? fmMmss(FM.saved.ed.s) : "", edE: FM.saved.ed ? fmMmss(FM.saved.ed.e) : "", opN: (FM.saved.op && FM.saved.op.n) || (FM.names && FM.names.op) || "Opening", edN: (FM.saved.ed && FM.saved.ed.n) || (FM.names && FM.names.ed) || "Ending", key: FM.epKey }
+                    chSel = 0
                 }
                 var box = "background:#000;color:#fff;border:1px solid rgba(255,255,255,.2);border-radius:.5rem;padding:.4rem .6rem;font:inherit;"
                 var btn = "padding:.4rem .9rem;border-radius:.6rem;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.06);color:#fff;font-weight:600;cursor:pointer;"
@@ -1480,21 +1611,24 @@ function init() {
                     h += "<div style=\"" + dim + "\">In the player, press the key at the start of the opening and again at its end. Shift + the key instead lets you click on the seek bar where it starts, then where it ends.</div>"
                     ;["op", "ed"].forEach(function (k) {
                         var name = k === "op" ? "Opening" : "Ending"
+                        if (FM.saved[k] && FM.saved[k].n) name = FM.saved[k].n
                         var m = FM.marks[k]
                         var st = FM.saved[k] ? "saved " + fmIv(FM.saved[k]) : m.s !== null ? "start at " + fmMmss(m.s) + ", waiting for the end" : "not marked"
                         var d = FM.def[k] ? " | kept for next episodes: " + fmIv(FM.def[k]) : ""
-                        h += "<div style=\"display:flex;flex-direction:column;gap:.35rem;padding:.7rem .9rem;border:1px solid rgba(255,255,255,.1);border-radius:.7rem;background:rgba(255,255,255,.03)\"><div style=\"font-weight:600;color:#e4e4e7\">" + name + " <span style=\"" + dim + "font-weight:400\">" + fmEsc(st + d) + "</span></div>"
+                        h += "<div style=\"display:flex;flex-direction:column;gap:.35rem;padding:.7rem .9rem;border:1px solid rgba(255,255,255,.1);border-radius:.7rem;background:rgba(255,255,255,.03)\"><div style=\"font-weight:600;color:#e4e4e7\">" + fmEsc(name) + " <span style=\"" + dim + "font-weight:400\">" + fmEsc(st + d) + "</span></div>"
                             + "<div style=\"display:flex;gap:.5rem;align-items:center;flex-wrap:wrap\">Start <input type=\"text\" data-fm-in=\"" + k + "S\" value=\"" + fmEsc(fmForm[k + "S"]) + "\" placeholder=\"1:23\" style=\"" + box + "width:5rem\"><button type=\"button\" data-fm-now=\"" + k + "S\" style=\"" + btn + "padding:.3rem .6rem\">Now</button>"
-                            + " End <input type=\"text\" data-fm-in=\"" + k + "E\" value=\"" + fmEsc(fmForm[k + "E"]) + "\" placeholder=\"2:53\" style=\"" + box + "width:5rem\"><button type=\"button\" data-fm-now=\"" + k + "E\" style=\"" + btn + "padding:.3rem .6rem\">Now</button></div></div>"
+                            + " End <input type=\"text\" data-fm-in=\"" + k + "E\" value=\"" + fmEsc(fmForm[k + "E"]) + "\" placeholder=\"2:53\" style=\"" + box + "width:5rem\"><button type=\"button\" data-fm-now=\"" + k + "E\" style=\"" + btn + "padding:.3rem .6rem\">Now</button></div>"
+                            + "<div style=\"display:flex;gap:.5rem;align-items:center;flex-wrap:wrap\">Chapter name <input type=\"text\" data-fm-in=\"" + k + "N\" value=\"" + fmEsc(fmForm[k + "N"]) + "\" placeholder=\"" + name + "\" style=\"" + box + "width:11rem\"><button type=\"button\" data-fm-namedef=\"" + k + "\" style=\"" + btn + "padding:.3rem .6rem\">Default</button></div></div>"
                     })
                     h += "<div style=\"display:flex;gap:.6rem;flex-wrap:wrap\"><button type=\"button\" data-fm-save style=\"" + btn + "background:#6152df\">Save for this episode</button><button type=\"button\" data-fm-clear style=\"" + btn + "\">Clear my marks</button></div>"
                     if (FM.msg) h += "<div style=\"font-size:.85rem;color:#4ade80\">" + fmEsc(FM.msg) + "</div>"
                     h += "<div style=\"" + dim + "\">Times are typed as minutes:seconds (1:23) or seconds (83).</div>"
+                    h += chSection(box, btn, dim)
                 }
                 p.innerHTML = h
                 function prefs() {
                     var c = p.querySelector("[data-fm-persist]"), a = p.querySelector("[data-fm-keyop]"), b = p.querySelector("[data-fm-keyed]")
-                    send("pref", JSON.stringify({ persist: c ? c.checked : true, keyOp: a ? a.value : "o", keyEd: b ? b.value : "u" }))
+                    send("pref", JSON.stringify({ persist: c ? c.checked : true, keyOp: a ? a.value : "o", keyEd: b ? b.value : "u", nameOp: fmForm.opN === "Opening" ? "" : fmForm.opN, nameEd: fmForm.edN === "Ending" ? "" : fmForm.edN }))
                 }
                 Array.prototype.forEach.call(p.querySelectorAll("[data-fm-persist],[data-fm-keyop],[data-fm-keyed]"), function (el) { el.addEventListener("change", prefs) })
                 Array.prototype.forEach.call(p.querySelectorAll("[data-fm-in]"), function (el) { el.addEventListener("input", function () { fmForm[el.getAttribute("data-fm-in")] = el.value }) })
@@ -1507,8 +1641,43 @@ function init() {
                         if (i) i.value = fmForm[key]
                     })
                 })
+                Array.prototype.forEach.call(p.querySelectorAll("[data-fm-ch]"), function (el) {
+                    el.addEventListener("input", function () { chForm[el.getAttribute("data-fm-ch")] = el.value })
+                    el.addEventListener("change", function () { chForm[el.getAttribute("data-fm-ch")] = el.value; chSend() })
+                })
+                Array.prototype.forEach.call(p.querySelectorAll("[data-fm-chdef]"), function (el) {
+                    el.addEventListener("click", function () { var k = el.getAttribute("data-fm-chdef"); chForm[k] = FM.chd[k]; send("chdefault", k); fmDraw(p, true) })
+                })
+                var cb = p.querySelector("[data-fm-chbuilt]")
+                if (cb) cb.addEventListener("change", function () { chForm.builtin = cb.checked; chSend() })
+                var cse = p.querySelector("[data-fm-chsel]")
+                if (cse) cse.addEventListener("change", function () { chSel = Number(cse.value) || 0; fmDraw(p, true) })
+                Array.prototype.forEach.call(p.querySelectorAll("[data-fm-chadd]"), function (el) {
+                    el.addEventListener("click", function () {
+                        var to = el.getAttribute("data-fm-chadd"), c = (FM.chapters || [])[chSel]
+                        if (!c) return
+                        var name = c.n, where = chHas(chVal("op"), name) ? "opening" : chHas(chVal("ed"), name) ? "ending" : chHas(chVal("ignore"), name) ? "ignore" : ""
+                        if (where && where !== to) {
+                            var msg = to === "ignore"
+                                ? "\"" + name + "\" is already in the " + where + " names list. Ignoring it will remove it from that list and put it in the ignore list. Continue?"
+                                : "\"" + name + "\" is already in the " + (where === "ignore" ? "ignore" : where + " names") + " list. Adding it as " + CH_WORD[to] + " will remove it from there. Continue?"
+                            if (!confirm(msg)) return
+                        }
+                        chMove(name, to)
+                        send("chadd", JSON.stringify({ name: name, to: to }))
+                        fmDraw(p, true)
+                    })
+                })
+                Array.prototype.forEach.call(p.querySelectorAll("[data-fm-namedef]"), function (el) {
+                    el.addEventListener("click", function () {
+                        var k = el.getAttribute("data-fm-namedef")
+                        fmForm[k + "N"] = k === "op" ? "Opening" : "Ending"
+                        prefs(); fmDraw(p, true)
+                    })
+                })
+                Array.prototype.forEach.call(p.querySelectorAll("[data-fm-in$=\"N\"]"), function (el) { el.addEventListener("change", prefs) })
                 var sv = p.querySelector("[data-fm-save]")
-                if (sv) sv.addEventListener("click", function () { send("manual", JSON.stringify({ opS: fmForm.opS, opE: fmForm.opE, edS: fmForm.edS, edE: fmForm.edE })) })
+                if (sv) sv.addEventListener("click", function () { send("manual", JSON.stringify({ opS: fmForm.opS, opE: fmForm.opE, edS: fmForm.edS, edE: fmForm.edE, opN: fmForm.opN === "Opening" ? "" : fmForm.opN, edN: fmForm.edN === "Ending" ? "" : fmForm.edN })) })
                 var cl = p.querySelector("[data-fm-clear]")
                 if (cl) cl.addEventListener("click", function () { fmForm.key = ""; send("clearmarks", "") })
             }
@@ -1600,10 +1769,47 @@ function init() {
             if (act === "arm") { if (arg === "op" || arg === "ed") say("Click the seek bar where the " + KIND_NAME[arg].toLowerCase() + " " + (marks[arg].s === null || marks[arg].e !== null ? "starts" : "ends") + ".") ; return }
             if (act === "manual") { try { manualInput(JSON.parse(arg)) } catch (e) {} return }
             if (act === "clearmarks") { clearMarks(); return }
+            if (act === "chnames") {
+                try {
+                    const p = JSON.parse(arg)
+                    settings.chOp = clean(p.op).slice(0, 400); settings.chEd = clean(p.ed).slice(0, 400); settings.chIgnore = clean(p.ignore).slice(0, 400)
+                    settings.chBuiltin = !!p.builtin
+                    saveSettings(); lastFm = ""; pushFm()
+                } catch (e) {}
+                return
+            }
+            if (act === "chdefault") {
+                if (arg === "op") settings.chOp = CH_DEF.op
+                else if (arg === "ed") settings.chEd = CH_DEF.ed
+                else if (arg === "ignore") settings.chIgnore = CH_DEF.ignore
+                else return
+                saveSettings(); lastFm = ""; pushFm()
+                return
+            }
+            if (act === "chadd") {
+                try {
+                    const p = JSON.parse(arg)
+                    const name = clean(p.name).trim().slice(0, 80)
+                    const field = { op: "chOp", ed: "chEd", ignore: "chIgnore" }
+                    if (!name || !field[p.to]) return
+                    const split = (t) => clean(t).split(/[,;\n]+/).map((x) => x.trim()).filter((x) => x)
+                    const same = (a, b) => a.toLowerCase() === b.toLowerCase()
+                    Object.keys(field).forEach((k) => {
+                        let list = split(settings[field[k]])
+                        if (k === p.to) { if (!list.some((x) => same(x, name))) list.push(name) }
+                        else list = list.filter((x) => !same(x, name))
+                        settings[field[k]] = list.join(", ")
+                    })
+                    saveSettings(); lastFm = ""; pushFm()
+                } catch (e) {}
+                return
+            }
             if (act === "pref") {
                 try {
                     const p = JSON.parse(arg)
                     settings.persist = !!p.persist
+                    if (p.nameOp !== undefined) settings.nameOp = clean(p.nameOp).trim().slice(0, 40)
+                    if (p.nameEd !== undefined) settings.nameEd = clean(p.nameEd).trim().slice(0, 40)
                     const ok = (k) => /^[a-z\[\]]$/.test(clean(k))
                     if (ok(p.keyOp)) settings.keyOp = p.keyOp
                     if (ok(p.keyEd)) settings.keyEd = p.keyEd
@@ -1722,13 +1928,6 @@ function init() {
             settings.name = clean(event && event.value !== undefined ? event.value : nameRef.current).trim().slice(0, 40)
             saveSettings()
         })
-        // ---- chapter names (tray)
-        const chOpRef = ctx.fieldRef(settings.chOp), chEdRef = ctx.fieldRef(settings.chEd), chIgRef = ctx.fieldRef(settings.chIgnore), chBuiltRef = ctx.fieldRef(settings.chBuiltin)
-        const chText = (ref, e) => clean(e && e.value !== undefined ? e.value : ref.current).slice(0, 300)
-        ctx.registerEventHandler("fop-chop", (e) => { settings.chOp = chText(chOpRef, e); saveSettings() })
-        ctx.registerEventHandler("fop-ched", (e) => { settings.chEd = chText(chEdRef, e); saveSettings() })
-        ctx.registerEventHandler("fop-chig", (e) => { settings.chIgnore = chText(chIgRef, e); saveSettings() })
-        ctx.registerEventHandler("fop-chbuilt", (e) => { settings.chBuiltin = !!(e && e.value !== undefined ? e.value : chBuiltRef.current); saveSettings() })
         // ---- backup (bottom of the tray): a file in Downloads / Find Anime Songs, or text to copy and paste
         const bkNameRef = ctx.fieldRef("find-op-and-end-backup.json")
         const bkTextRef = ctx.fieldRef("")
@@ -1855,12 +2054,6 @@ function init() {
             items.push(tray.switch("Show which episodes each song plays in", { fieldRef: epsRef, onChange: "fop-eps", side: "right" }))
             items.push(tray.switch("Hide an ending that is the same song as an opening", { fieldRef: edSameRef, onChange: "fop-edsame", side: "right" }))
             items.push(tray.input({ label: "Your name on Songs database entries (empty = your AniList name)", fieldRef: nameRef, onChange: "fop-name", placeholder: contributor() }))
-            items.push(tray.text("Video chapter names", { style: { fontWeight: "600", marginTop: "0.5rem" } }))
-            items.push(tray.text("The plugin reads the opening and ending from the chapters of a video file. Add your own chapter names here (separate them with commas); a chapter counts when its name contains one of them as a whole word. Names you add are used before the built-in ones.", { style: { fontSize: "0.75rem", opacity: 0.7 } }))
-            items.push(tray.input({ label: "Opening chapter names", fieldRef: chOpRef, onChange: "fop-chop", placeholder: "e.g. intro song, op theme" }))
-            items.push(tray.input({ label: "Ending chapter names", fieldRef: chEdRef, onChange: "fop-ched", placeholder: "e.g. end, closing song" }))
-            items.push(tray.input({ label: "Chapter names to ignore", fieldRef: chIgRef, onChange: "fop-chig", placeholder: "e.g. credits, preview, end card" }))
-            items.push(tray.switch("Also use the built-in chapter names (OP, Opening, ED, Ending, Intro, Credits, ...)", { fieldRef: chBuiltRef, onChange: "fop-chbuilt", side: "right" }))
             items.push(tray.text("Backup of the Songs database", { style: { fontWeight: "600", marginTop: "0.5rem" } }))
             items.push(tray.text("Saves every saved anime, song and skip time to a file in your Downloads folder, called " + BK_FOLDER + ". Import adds what the file holds; nothing you already have is replaced.", { style: { fontSize: "0.75rem", opacity: 0.7 } }))
             items.push(tray.input({ label: "Backup file name", fieldRef: bkNameRef }))
@@ -1945,6 +2138,7 @@ function init() {
             dbFirst: fresh ? true : sh0.dbFirst !== false, // look for songs in the community database before the song sites
             lastSend: Number(sh0.lastSend) || 0,
             lastPull: clean(sh0.lastPull),
+            lastPullParts: clean(sh0.lastPullParts),
             msg: clean(sh0.msg),
         }
         const saveShare = () => writeStore("share", share)
@@ -1978,11 +2172,21 @@ function init() {
         function collectUnsent() {
             const d = dbRead()
             const sent = readStore("sent", {}) || {}
-            const rows = [], songs = [], marks2 = []
+            const rows = [], songs = [], marks2 = [], parts = [], partMarks = []
             Object.keys(d.anime).forEach((id) => {
                 const a = d.anime[id]
                 Object.keys(a.episodes || {}).forEach((n) => {
                     const r = a.episodes[n]
+                    ;(r.parts || []).forEach((p) => {
+                        if (!p || p.source === "AniSkip" || p.source === "Imported") return
+                        if (!(p.startTime >= 0) || !(p.endTime > p.startTime) || p.endTime > 36000) return
+                        const kind = p.kind === "ed" ? "ed" : "op"
+                        const sig = p.startTime + "-" + p.endTime
+                        const key = "p:" + id + ":" + n + ":" + kind + ":" + Math.round(p.startTime)
+                        if (sent[key] === sig) return
+                        parts.push({ anilist_id: Number(id), episode: Number(n), kind: kind, start_time: p.startTime, end_time: p.endTime, duration: p.duration > 0 ? p.duration : null, name: clean(p.name).slice(0, 60), by_name: contributor().slice(0, 40) })
+                        partMarks.push([key, sig, parts.length - 1])
+                    })
                     ;["op", "ed"].forEach((kind) => {
                         const t = r[kind]
                         if (!t || t.source === "AniSkip" || t.source === "Imported") return
@@ -1999,7 +2203,7 @@ function init() {
                     songs.push({ anilist_id: Number(id), mal_id: Number(a.malId) || null, title: clean(a.title).slice(0, 200), themes: { op: th.op || [], ed: th.ed || [] }, by_name: contributor().slice(0, 40) })
                 }
             })
-            return { rows: rows, songs: songs, marks: marks2 }
+            return { rows: rows, songs: songs, marks: marks2, parts: parts, partMarks: partMarks }
         }
         async function sendBatches(table, rows, conflict, onDone, merge, markBad) {
             // all at once in pieces; when a piece is refused, one by one so a single bad row does not block the rest
@@ -2023,7 +2227,7 @@ function init() {
             pushPage()
             try {
                 const c = collectUnsent()
-                if (!c.rows.length && !c.songs.length) { share.lastSend = Date.now(); shareMsg("Nothing new to send.") }
+                if (!c.rows.length && !c.songs.length && !c.parts.length) { share.lastSend = Date.now(); shareMsg("Nothing new to send.") }
                 else {
                 const sent = readStore("sent", {}) || {}
                 const sigOf = {}
@@ -2031,6 +2235,19 @@ function init() {
                 const idx = new Map()
                 c.rows.forEach((r, i) => idx.set(r, i))
                 const a = await sendBatches("skip_times", c.rows, "anilist_id,episode,kind,by_name", (r) => { const m = sigOf[idx.get(r)]; if (m) sent[m[0]] = m[1] })
+                // the extra opening / ending chapters go to their own table (skip_parts); when it has not been created yet they simply wait
+                let pOk = 0, pNote = ""
+                if (c.parts.length) {
+                    const hasParts = await sbGet("skip_parts?select=anilist_id&limit=1", "Community chapters").then(() => true, () => false)
+                    if (!hasParts) pNote = " (" + c.parts.length + " extra chapters wait: run the newest supabase-setup.sql in Supabase)"
+                    else {
+                        const pm = {}, pidx = new Map()
+                        c.partMarks.forEach((m) => { pm[m[2]] = m })
+                        c.parts.forEach((r, i) => pidx.set(r, i))
+                        const pr = await sendBatches("skip_parts", c.parts, "anilist_id,episode,kind,start_time,by_name", (r) => { const m = pm[pidx.get(r)]; if (m) sent[m[0]] = m[1] }, false, false)
+                        pOk = pr.ok
+                    }
+                }
                 // song lists go to song_lists (one list per contributor, so the majority can decide); the old songs table is used when song_lists has not been created yet
                 let songTable = "song_lists", songConflict = "anilist_id,by_name"
                 if (c.songs.length) {
@@ -2040,7 +2257,7 @@ function init() {
                 const b = await sendBatches(songTable, c.songs, songConflict, (r) => { sent["songs:" + r.anilist_id] = themesSig(r.themes) }, songTable === "song_lists", false)
                 writeStore("sent", sent)
                 share.lastSend = Date.now()
-                shareMsg("Sent " + a.ok + " skip times and " + b.ok + " song lists" + (a.bad + b.bad ? " (" + (a.bad + b.bad) + " refused by the database" + (b.bad ? ": run the newest supabase-setup.sql in Supabase so changed song lists can be updated" : "") + ")" : "") + ".")
+                shareMsg("Sent " + a.ok + " skip times" + (pOk ? ", " + pOk + " extra chapters" : "") + " and " + b.ok + " song lists" + pNote + (a.bad + b.bad ? " (" + (a.bad + b.bad) + " refused by the database" + (b.bad ? ": run the newest supabase-setup.sql in Supabase so changed song lists can be updated" : "") + ")" : "") + ".")
                 }
             }
             catch (e) { shareMsg("Could not send: " + clean(e && e.message ? e.message : e).slice(0, 200)) }
@@ -2076,6 +2293,30 @@ function init() {
                     if (rows.length < 1000 || same) break
                 }
                 writeStore("shared", store)
+                // extra opening / ending chapters of other people (optional table)
+                try {
+                    const ps = readStore("sharedparts", null) || {}
+                    let pf = share.lastPullParts
+                    for (let page = 0; page < 20; page++) {
+                        const rows = await sbGet("skip_parts?select=anilist_id,episode,kind,start_time,end_time,duration,by_name,created_at&order=created_at.asc&limit=1000" + (pf ? "&created_at=gte." + encodeURIComponent(pf) : ""), "Community chapters")
+                        rows.forEach((r) => {
+                            const id = String(r.anilist_id), ep = String(r.episode), k = r.kind === "ed" ? "ed" : "op"
+                            ps[id] = ps[id] || {}
+                            ps[id][ep] = ps[id][ep] || { op: [], ed: [] }
+                            const list = ps[id][ep][k]
+                            const by = clean(r.by_name), st = Number(r.start_time)
+                            if (list.some((c) => c.b === by && Math.abs(c.s - st) <= 2)) return
+                            list.push({ s: st, e: Number(r.end_time), d: Number(r.duration) || 0, b: by })
+                        })
+                        if (!rows.length) break
+                        const last = clean(rows[rows.length - 1].created_at)
+                        const same = last === pf
+                        pf = last
+                        if (rows.length < 1000 || same) break
+                    }
+                    writeStore("sharedparts", ps)
+                    share.lastPullParts = pf
+                } catch (e) {}
                 share.lastPull = from
                 let eps = 0
                 Object.keys(store).forEach((id) => { eps += Object.keys(store[id]).length })
@@ -2084,6 +2325,22 @@ function init() {
             catch (e) { shareMsg("Could not download: " + clean(e && e.message ? e.message : e).slice(0, 200)) }
             sharing = false
             pushPage()
+        }
+        // the extra opening / ending chapters other people shared for one episode (several can exist; each is kept once)
+        function sharedParts(media, epNum, dur) {
+            const out = { op: [], ed: [] }
+            try {
+                const store = readStore("sharedparts", null)
+                const e = store && store[String(media.id)] && store[String(media.id)][String(epNum)]
+                if (!e) return out
+                ;["op", "ed"].forEach((k) => {
+                    ;(e[k] || []).filter((c) => !(c.d > 60 && dur > 60 && Math.abs(c.d - dur) > 6)).forEach((c) => {
+                        if (out[k].length < 3 && !out[k].some((x) => Math.abs(x.startTime - c.s) <= 2 && Math.abs(x.endTime - c.e) <= 2)) out[k].push({ startTime: c.s, endTime: c.e })
+                    })
+                })
+            }
+            catch (err) {}
+            return out
         }
         function pickShared(list, dur) {
             const ok = (list || []).filter((c) => !(c.d > 60 && dur > 60 && Math.abs(c.d - dur) > 6))
@@ -2386,6 +2643,8 @@ function init() {
 
         // ------------------------------------------------------------ playback
         // sending: when an episode ends or the player is closed, and when the last episode of an anime ends
+        ctx.videoCore.addEventListener("video-status", (event) => { stepWindows(Number(event && event.currentTime)) })
+        ctx.videoCore.addEventListener("video-seeked", (event) => { stepWindows(Number(event && event.currentTime)) })
         ctx.videoCore.addEventListener("video-completed", () => {
             if (share.onEpisode || (share.onAnime && curInfo && curInfo.total > 0 && curInfo.epNum >= curInfo.total)) sendNow().catch(() => {})
         })
@@ -2406,7 +2665,8 @@ function init() {
             cur.set({ id: info.media.id, episode: Number(ep) || 0, rev: cur.get().rev + 1 })
             marks = { op: { s: null, e: null }, ed: { s: null, e: null } }
             fmMsg = ""
-            curInfo = { media: info.media, total: Number(info.media.episodes) || 0, epNum: Number(ep) || 0, dur: Number(info.mkvMetadata && info.mkvMetadata.duration) || 0, title: titleOf(info.media) }
+            curInfo = { media: info.media, total: Number(info.media.episodes) || 0, epNum: Number(ep) || 0, dur: Number(info.mkvMetadata && info.mkvMetadata.duration) || 0, title: titleOf(info.media), rawCh: (info.mkvMetadata && info.mkvMetadata.chapters) || [] }
+            epWin = null
             // "clear every episode": hand-made marks are not carried over
             if (!settings.persist) { try { const d = dbRead(); const e = d.anime[String(info.media.id)]; if (e && e.manual) { delete e.manual; dbWrite(d) } } catch (e) {} }
             lastFm = ""
