@@ -4,7 +4,7 @@ const chrome = globalThis.browser || globalThis.chrome // Firefox calls it "brow
 
 export const SB_URL = "https://ycqkuszusmaivnjydocw.supabase.co"
 export const SB_KEY = "sb_publishable_qgKsIERc3IlS_i7fPerRdQ_Tn9JgsP2" // the public key: safe to ship, it can only do what the database rules allow
-export const VERSION = "1.3.0"
+export const VERSION = "1.4.0"
 
 export const clean = (s) => String(s === undefined || s === null ? "" : s)
 
@@ -576,6 +576,13 @@ export function shown(data, pv, opts) {
     if (!data) return { op: [], ed: [], hidden: 0, pick: "", sites: [] }
     const base0 = pv.pick && data.bySite && data.bySite[pv.pick] ? data.bySite[pv.pick] : data
     const base = { op: base0.op.map(cleanSong), ed: base0.ed.map(cleanSong) }
+    // songs you added by hand are put after the others
+    const man = opts.manual || { op: [], ed: [] }
+    ;["op", "ed"].forEach((k) => {
+        const have = {}
+        base[k].forEach((t) => { have[songKey(t)] = 1 })
+        ;(man[k] || []).forEach((t) => { const key = songKey(t); if (!have[key]) { have[key] = 1; base[k].push(Object.assign({}, t, { src: "added by you" })) } })
+    })
     if (opts.edSame) {
         const ops = {}
         base.op.forEach((t) => { ops[songKey(t)] = 1 })
@@ -596,6 +603,68 @@ export async function setPref(id, patch) {
     return all[id]
 }
 
+// ------------------------------------------------------------ songs added by hand
+export async function manualSongs(id) {
+    const m = await load("manual-" + id, null)
+    return { op: (m && m.op) || [], ed: (m && m.ed) || [] }
+}
+// false when the song is already there
+export async function addManual(media, kind, song) {
+    const m = await manualSongs(media.id)
+    const list = m[kind]
+    const key = songKey(song)
+    if (list.some((t) => songKey(t) === key)) return false
+    list.push({ label: (kind === "op" ? "OP " : "ED ") + (list.length + 1), title: clean(song.title).slice(0, 200), artist: clean(song.artist).slice(0, 200), link: /^https?:\/\//i.test(clean(song.link)) ? clean(song.link) : "", ranges: Array.isArray(song.ranges) ? song.ranges : [] })
+    await save("manual-" + media.id, m)
+    return true
+}
+export const epRanges = (text) => parseRange(text)
+// checking a song on YouTube: the title has the song and the artist, or the title has the song and the channel is the artist
+const normSong = (t) => clean(t).toLowerCase().replace(/[\s\-_.,:;!?'"`()\[\]{}\/\\|&~*+=<>@#$%^\u00b7\u30fb\u3000\u2019\u201c\u201d]+/g, "")
+const songForms = (t) => {
+    const a = normSong(t), b = normSong(clean(t).replace(/[(\[\uff08][^)\]\uff09]*[)\]\uff09]/g, ""))
+    return (b && b !== a ? [a, b] : [a]).filter((x) => x.length >= 2)
+}
+const artistForms = (t) => clean(t).split(/\s*(?:feat\.?|ft\.?|featuring|,|&|\u00d7|\bx\b|\bwith\b|\/)\s*/i).map(normSong).filter((x) => x.length >= 2)
+export function songMatch(song, artist, title, channel) {
+    const nt = normSong(title), nc = normSong(channel)
+    if (!songForms(song).some((f) => nt.indexOf(f) > -1)) return false
+    return artistForms(artist).some((f) => nt.indexOf(f) > -1 || nc.indexOf(f) > -1)
+}
+export function ytItems(html) {
+    const out = []
+    try {
+        const i = html.indexOf("ytInitialData")
+        if (i < 0) return out
+        const a = html.indexOf("{", i), b = html.indexOf(";</script>", a)
+        if (a < 0 || b < 0) return out
+        const stack = [JSON.parse(html.slice(a, b))]
+        let guard = 0
+        while (stack.length && guard++ < 60000 && out.length < 30) {
+            const o = stack.pop()
+            if (!o || typeof o !== "object") continue
+            if (o.videoRenderer && o.videoRenderer.videoId) {
+                const v = o.videoRenderer
+                const txt = (x) => (x && (x.simpleText || (x.runs || []).map((r) => r.text).join(""))) || ""
+                out.push({ id: String(v.videoId), title: clean(txt(v.title)), channel: clean(txt(v.ownerText) || txt(v.longBylineText)) })
+                continue
+            }
+            if (Array.isArray(o)) { for (let k = o.length - 1; k >= 0; k--) stack.push(o[k]) }
+            else Object.keys(o).forEach((k) => stack.push(o[k]))
+        }
+    }
+    catch (e) {}
+    return out
+}
+// the results for "<song> <artist>", the ones that really are the song first; throws when YouTube cannot be read
+export async function findOnYoutube(song, artist) {
+    const res = await fx("https://www.youtube.com/results?hl=en&search_query=" + encodeURIComponent(clean(song) + " " + clean(artist)), { credentials: "omit" }, 12000)
+    if (!res.ok) throw new Error("YouTube HTTP " + res.status)
+    const items = ytItems(await res.text()).slice(0, 12).map((x) => ({ title: x.title, channel: x.channel, url: "https://www.youtube.com/watch?v=" + x.id, ok: songMatch(song, artist, x.title, x.channel) }))
+    items.sort((a, b) => (b.ok ? 1 : 0) - (a.ok ? 1 : 0))
+    return items.slice(0, 8)
+}
+
 // a YouTube link for a song: the saved video when there is one, else a search "<anime> <song> - <artist>"
 export function songLink(t, animeName, keepAnime) {
     if (/^https?:\/\//i.test(clean(t.link))) return clean(t.link)
@@ -608,7 +677,10 @@ const plain = (l) => l.map((t) => ({ label: clean(t.label), title: clean(t.title
 // your own list for one anime (sent again whenever it changes, it replaces your older list; other people's lists are never touched)
 export async function sendMine(media, data, settings) {
     const pv = (await viewPrefs())[media.id] || {}
-    const list = shown(data, Object.assign({}, pv, { pick: pv.pick || data.win }))
+    const man = await manualSongs(media.id)
+    // a list taken from the community database is not yours: only what you added by hand is sent then
+    const own = data && data.from !== "db" ? data : { op: [], ed: [], bySite: {} }
+    const list = shown(own, Object.assign({}, pv, { pick: own === data ? (pv.pick || data.win) : "" }), { manual: man })
     if (!songCount(list)) return "nothing to send"
     const themes = { op: plain(list.op), ed: plain(list.ed) }
     if (JSON.stringify(themes).length > 19000) return "list too long"

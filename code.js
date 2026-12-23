@@ -1357,7 +1357,7 @@ function init() {
 
         // ------------------------------------------------------------ the page script (clicks are handled in the page, instantly)
         function fopClient() {
-            var VERSION = "8"
+            var VERSION = "9"
             if (window.__fopClient === VERSION) return
             if (typeof window.__fopDispose === "function") { try { window.__fopDispose() } catch (e) {} }
             window.__fopClient = VERSION
@@ -1486,6 +1486,7 @@ function init() {
             var fmForm = { opS: "", opE: "", edS: "", edE: "", opN: "", edN: "", key: "" }
             var chForm = {}
             var chSel = 0
+            var chAsk = null
             var fmStyle = document.createElement("style")
             fmStyle.textContent = "html[data-fop-armed] [data-vc-element=\"time-range\"]{outline:2px solid #f59e0b!important;outline-offset:3px;border-radius:.4rem;cursor:crosshair!important}"
             document.head.appendChild(fmStyle)
@@ -1587,6 +1588,7 @@ function init() {
                         h += "<button type=\"button\" data-fm-chadd=\"" + b[0] + "\"" + (dis ? " disabled" : "") + " style=\"" + btn + "padding:.3rem .7rem;" + (dis ? off : "") + "\">" + b[1] + "</button>"
                     })
                     h += "</div>"
+                    if (chAsk) h += "<div style=\"padding:.6rem .8rem;border:1px solid rgba(255,200,80,.5);border-radius:.6rem;background:rgba(255,200,80,.08)\">" + fmEsc(chAsk.msg) + "<div style=\"display:flex;gap:.5rem;margin-top:.5rem\"><button type=\"button\" data-fm-chyes style=\"" + btn + "padding:.3rem .7rem\">Continue</button><button type=\"button\" data-fm-chno style=\"" + btn + "padding:.3rem .7rem\">Cancel</button></div></div>"
                 }
                 return h + "</div>"
             }
@@ -1651,7 +1653,10 @@ function init() {
                 var cb = p.querySelector("[data-fm-chbuilt]")
                 if (cb) cb.addEventListener("change", function () { chForm.builtin = cb.checked; chSend() })
                 var cse = p.querySelector("[data-fm-chsel]")
-                if (cse) cse.addEventListener("change", function () { chSel = Number(cse.value) || 0; fmDraw(p, true) })
+                if (cse) cse.addEventListener("change", function () { chSel = Number(cse.value) || 0; chAsk = null; fmDraw(p, true) })
+                var cyes = p.querySelector("[data-fm-chyes]"), cno = p.querySelector("[data-fm-chno]")
+                if (cyes) cyes.addEventListener("click", function () { var a = chAsk; chAsk = null; if (a) { chMove(a.name, a.to); send("chadd", JSON.stringify({ name: a.name, to: a.to })) } fmDraw(p, true) })
+                if (cno) cno.addEventListener("click", function () { chAsk = null; fmDraw(p, true) })
                 Array.prototype.forEach.call(p.querySelectorAll("[data-fm-chadd]"), function (el) {
                     el.addEventListener("click", function () {
                         var to = el.getAttribute("data-fm-chadd"), c = (FM.chapters || [])[chSel]
@@ -1661,7 +1666,9 @@ function init() {
                             var msg = to === "ignore"
                                 ? "\"" + name + "\" is already in the " + where + " names list. Ignoring it will remove it from that list and put it in the ignore list. Continue?"
                                 : "\"" + name + "\" is already in the " + (where === "ignore" ? "ignore" : where + " names") + " list. Adding it as " + CH_WORD[to] + " will remove it from there. Continue?"
-                            if (!confirm(msg)) return
+                            chAsk = { name: name, to: to, msg: msg }
+                            fmDraw(p, true)
+                            return
                         }
                         chMove(name, to)
                         send("chadd", JSON.stringify({ name: name, to: to }))
@@ -2452,7 +2459,7 @@ function init() {
                 + "<label><input type=\"checkbox\" data-k=\"onStart\">When Seanime starts</label>"
                 + "<label><input type=\"checkbox\" data-k=\"daily\">Once a day while Seanime is open</label>"
                 + "<button data-sh=\"send\">Send now</button> <button data-sh=\"pull\">Download now</button> <button data-sh=\"resend\" title=\"Forget what was already sent and send every saved skip time and song list again (for example after the online tables were emptied)\">Send everything again</button> <button data-sh=\"refreshall\" title=\"Search the songs of every saved anime again and replace the saved lists\">Search every saved anime's songs again</button><div id=\"shmsg\" class=\"dim\"></div></details>"
-                + "<details id=\"add\"><summary>Add a song by hand <small>for a song no site lists</small></summary><div class=\"dim\">Paste the AniList link of the anime (or its number). The song is kept for that anime, shown in its menu, and sent with your other songs when you share.</div><div class=\"frm\"><input id=\"ad-a\" placeholder=\"AniList link or number, like https://anilist.co/anime/21\"><select id=\"ad-k\"><option value=\"op\">Opening</option><option value=\"ed\">Ending</option></select><input id=\"ad-t\" placeholder=\"Song title\"><input id=\"ad-r\" placeholder=\"Artist (optional)\"><input id=\"ad-l\" placeholder=\"YouTube link (optional)\"><input id=\"ad-e\" placeholder=\"Episodes it plays in, like 1-12 or 4,6,8 (optional)\"><button id=\"ad-go\">Add the song</button></div><div id=\"admsg\" class=\"dim\"></div></details>"
+                + "<details id=\"add\"><summary>Add a song by hand <small>for a song no site lists</small></summary><div class=\"dim\">Paste the AniList link of the anime (or its number), type the song title and the artist, then search: the results are YouTube videos, and the ones marked with a tick have the song title and the artist in their title (or the artist as the channel). Pick one. The song is kept for that anime, shown in its menu, and sent with your other songs when you share.</div><div class=\"frm\"><input id=\"ad-a\" placeholder=\"AniList link or number, like https://anilist.co/anime/21\"><select id=\"ad-k\"><option value=\"op\">Opening</option><option value=\"ed\">Ending</option></select><input id=\"ad-t\" placeholder=\"Song title\"><input id=\"ad-r\" placeholder=\"Artist (required)\"><button id=\"ad-find\" type=\"button\">Search YouTube for this song</button><div id=\"ad-res\" class=\"dim\"></div><input id=\"ad-l\" placeholder=\"YouTube link (filled in when you pick a result)\"><input id=\"ad-e\" placeholder=\"Episodes it plays in, like 1-12 or 4,6,8 (optional)\"><button id=\"ad-go\">Add the song</button><button id=\"ad-force\" type=\"button\" style=\"display:none\">Add anyway (could not verify it)</button></div><div id=\"admsg\" class=\"dim\"></div></details>"
                 + "<input id=\"q\" placeholder=\"Search anime (any language or abbreviation) or song\"><div id=\"out\"></div><script>"
                 + "var D=null,S=null,open={},openEps={};"
                 + "function drawShare(){if(!S)return;var c=document.querySelectorAll('#sh [data-k]');for(var i=0;i<c.length;i++){c[i].checked=!!S[c[i].getAttribute('data-k')];}var m=document.getElementById('shmsg');m.textContent=S.busy?'Working...':(S.msg||'');var b=document.querySelectorAll('#sh [data-sh]');for(var j=0;j<b.length;j++){b[j].disabled=!!S.busy;}}"
@@ -2474,9 +2481,9 @@ function init() {
                 + "document.getElementById('out').addEventListener('click',function(e){var en=e.target.closest('[data-entry]');if(en){e.preventDefault();e.stopPropagation();window.webview.send('sdb:entry',{id:Number(en.getAttribute('data-entry'))});return;}var y=e.target.closest('[data-yt]');if(y){e.preventDefault();e.stopPropagation();window.webview.send('sdb:open',{url:y.getAttribute('data-yt')});return;}var r=e.target.closest('[data-rmsong]');if(r){e.preventDefault();if(r.dataset.sure==='1'){window.webview.send('sdb:rmsong',{v:r.getAttribute('data-rmsong')});}else{r.dataset.sure='1';r.textContent='Click again to remove';}return;}var ad=e.target.closest('[data-add]');if(ad){document.getElementById('ad-a').value=ad.getAttribute('data-add');var dd=document.getElementById('add');dd.open=true;dd.scrollIntoView();document.getElementById('ad-t').focus();return;}var b=e.target.closest('[data-rm]');if(b){if(b.dataset.sure==='1'){window.webview.send('sdb:remove',{id:Number(b.dataset.rm)});}else{b.dataset.sure='1';b.textContent='Click again to remove';}}});"
                 + "document.getElementById('q').addEventListener('input',draw);"
                 + "function gv(i){return document.getElementById(i).value}"
-                + "var T=null,lastN=0,lastOk=0;"
-                + "function toolDraw(){if(!T)return;document.getElementById('admsg').textContent=T.add||'';if(T.okn&&T.okn!==lastOk){lastOk=T.okn;['ad-t','ad-r','ad-l','ad-e'].forEach(function(i){document.getElementById(i).value=''});}}"
-                + "document.getElementById('ad-go').addEventListener('click',function(){window.webview.send('sdb:addsong',{a:gv('ad-a'),k:gv('ad-k'),t:gv('ad-t'),r:gv('ad-r'),l:gv('ad-l'),e:gv('ad-e')});});"
+                + "var T=null,lastN=0,lastOk=0,lastFound=0;function resDraw(){var f=T&&T.found,box=document.getElementById('ad-res');if(!f){box.textContent='';return}var fk=f.n+f.state;if(fk===lastFound)return;lastFound=fk;box.innerHTML='';if(f.state==='busy'){box.textContent='Searching YouTube...';return}if(f.state==='fail'){box.textContent=f.note;return}if(!f.items.length){box.textContent=f.note;return}var nt=document.createElement('div');nt.textContent=f.note;box.appendChild(nt);f.items.forEach(function(it,i){var l=document.createElement('label');l.style.display='block';l.style.margin='.25rem 0';var r=document.createElement('input');r.type='radio';r.name='adr';r.style.cssText='width:auto;margin-right:.5rem';r.addEventListener('change',function(){document.getElementById('ad-l').value=it.url});l.appendChild(r);l.appendChild(document.createTextNode((it.ok?'\u2713 ':'\u00b7 ')+it.title+' \u2014 '+it.channel+(it.ok?'':' (does not match)')));box.appendChild(l)})}"
+                + "function toolDraw(){if(!T)return;document.getElementById('admsg').textContent=T.add||'';document.getElementById('ad-force').style.display=T.need?'':'none';resDraw();if(T.okn&&T.okn!==lastOk){lastOk=T.okn;['ad-t','ad-r','ad-l','ad-e'].forEach(function(i){document.getElementById(i).value=''});}}"
+                + "function addArgs(force){return {a:gv('ad-a'),k:gv('ad-k'),t:gv('ad-t'),r:gv('ad-r'),l:gv('ad-l'),e:gv('ad-e'),force:force}}document.getElementById('ad-go').addEventListener('click',function(){window.webview.send('sdb:addsong',addArgs(false));});document.getElementById('ad-force').addEventListener('click',function(){window.webview.send('sdb:addsong',addArgs(true));});document.getElementById('ad-find').addEventListener('click',function(){window.webview.send('sdb:findsong',{t:gv('ad-t'),r:gv('ad-r')});});"
                 + "window.webview.on('sdb:data',function(d){D=d.list;S=d.share;T=d.tool;draw();drawShare();toolDraw();});window.webview.send('sdb:ready',{});"
                 + "</script></body></html>"
         }
@@ -2491,7 +2498,7 @@ function init() {
                 const eps = Object.keys(a.episodes).map((n) => ({ n: Number(n), op: a.episodes[n].op || null, ed: a.episodes[n].ed || null })).sort((x, y) => x.n - y.n)
                 return { id: Number(id), title: a.title, short: a.short || a.title, themes: [].concat(a.themes.op || [], a.themes.ed || []).map((t) => Object.assign({}, t, { key: songKey(t) })), eps: eps, find: searchText(a.names || known[id], a.title, a.short), updated: a.updated || 0 }
             }).sort((x, y) => String(x.title).localeCompare(String(y.title)))
-            pageState.set({ list: list, share: { onEpisode: share.onEpisode, onAnime: share.onAnime, onStart: share.onStart, daily: share.daily, useShared: share.useShared, dbFirst: share.dbFirst, pullStart: share.pullStart, keepAnime: settings.keepAnime, msg: share.msg, busy: sharing }, tool: { add: tool.add, okn: tool.okn } })
+            pageState.set({ list: list, share: { onEpisode: share.onEpisode, onAnime: share.onAnime, onStart: share.onStart, daily: share.daily, useShared: share.useShared, dbFirst: share.dbFirst, pullStart: share.pullStart, keepAnime: settings.keepAnime, msg: share.msg, busy: sharing }, tool: { add: tool.add, okn: tool.okn, need: tool.need, found: tool.found } })
         }
         wv.channel.on("sdb:ready", () => pushPage())
         wv.channel.on("sdb:open", async (p) => {
@@ -2554,7 +2561,7 @@ function init() {
             if (states[id]) { bump(); scheduleBar(0, true) }
         })
         // ---- add a song by hand, and the backup (export / import)
-        const tool = { add: "", okn: 0 }
+        const tool = { add: "", okn: 0, need: 0, found: null }
         const toolSay = (kind, text, ok) => { tool[kind] = text; if (ok) tool.okn++; pushPage() }
         // puts one song at the end of an opening or ending list of a saved anime (and into the hand-made store); false when it is already there
         function addSongTo(d, id, kind, song) {
@@ -2570,6 +2577,71 @@ function init() {
             e.updated = Date.now()
             return true
         }
+        // ---- checking a song on YouTube: the video title has the song and the artist, or the title has the song and the channel is the artist
+        const normSong = (t) => clean(t).toLowerCase().replace(/[\s\-_.,:;!?'"`()\[\]{}\/\\|&~*+=<>@#$%^\u00b7\u30fb\u3000\u2019\u201c\u201d]+/g, "")
+        const songForms = (t) => {
+            const a = normSong(t), b = normSong(clean(t).replace(/[(\[\uff08][^)\]\uff09]*[)\]\uff09]/g, ""))
+            return (b && b !== a ? [a, b] : [a]).filter((x) => x.length >= 2)
+        }
+        const artistForms = (t) => clean(t).split(/\s*(?:feat\.?|ft\.?|featuring|,|&|\u00d7|\bx\b|\bwith\b|\/)\s*/i).map(normSong).filter((x) => x.length >= 2)
+        function songMatch(song, artist, title, channel) {
+            const nt = normSong(title), nc = normSong(channel)
+            if (!songForms(song).some((f) => nt.indexOf(f) > -1)) return false
+            const ar = artistForms(artist)
+            return ar.some((f) => nt.indexOf(f) > -1 || nc.indexOf(f) > -1)
+        }
+        function ytItems(html) {
+            const out = []
+            try {
+                const i = html.indexOf("ytInitialData")
+                if (i < 0) return out
+                const a = html.indexOf("{", i), b = html.indexOf(";</script>", a)
+                if (a < 0 || b < 0) return out
+                const stack = [JSON.parse(html.slice(a, b))]
+                let guard = 0
+                while (stack.length && guard++ < 60000 && out.length < 30) {
+                    const o = stack.pop()
+                    if (!o || typeof o !== "object") continue
+                    if (o.videoRenderer && o.videoRenderer.videoId) {
+                        const v = o.videoRenderer
+                        const txt = (x) => x && (x.simpleText || (x.runs || []).map((r) => r.text).join("")) || ""
+                        out.push({ id: String(v.videoId), title: clean(txt(v.title)), channel: clean(txt(v.ownerText) || txt(v.longBylineText)) })
+                        continue
+                    }
+                    if (Array.isArray(o)) { for (let k = o.length - 1; k >= 0; k--) stack.push(o[k]) }
+                    else Object.keys(o).forEach((k) => stack.push(o[k]))
+                }
+            }
+            catch (e) {}
+            return out
+        }
+        const verifiedLinks = {}
+        let foundN = 0
+        wv.channel.on("sdb:findsong", async (p) => {
+            p = p || {}
+            const song = clean(p.t), artist = clean(p.r)
+            if (!song) return toolSay("add", "Write the song title first.")
+            if (!artist) return toolSay("add", "Write the artist first.")
+            const n = ++foundN
+            tool.found = { n: n, state: "busy", items: [], note: "" }; tool.need = 0; tool.add = ""; pushPage()
+            try {
+                const html = await getText("https://www.youtube.com/results?search_query=" + encodeURIComponent(song + " " + artist), "YouTube", { "Accept-Language": "en-US,en;q=0.8", "Cookie": "CONSENT=YES+1; SOCS=CAI", "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36" })
+                if (n !== foundN) return
+                const items = ytItems(html).slice(0, 12).map((x) => ({ title: x.title, channel: x.channel, url: "https://www.youtube.com/watch?v=" + x.id, ok: songMatch(song, artist, x.title, x.channel) }))
+                if (!items.length) { tool.found = { n: n, state: "fail", items: [], note: "YouTube gave no results we could read, so the song could not be checked. You can still add it." }; tool.need = 1; return pushPage() }
+                items.sort((a, b) => (b.ok ? 1 : 0) - (a.ok ? 1 : 0))
+                const good = items.filter((x) => x.ok)
+                good.forEach((x) => { verifiedLinks[x.url] = true })
+                tool.found = { n: n, state: "done", items: items.slice(0, 8), note: good.length ? "Pick the video of the song:" : "No video has both the song and the artist in its title (or the artist as channel), so the song could not be verified. You can still pick a video or add it anyway:" }
+                tool.need = good.length ? 0 : 1
+            }
+            catch (e) {
+                if (n !== foundN) return
+                tool.found = { n: n, state: "fail", items: [], note: "Could not search YouTube (" + String(e && e.message ? e.message : e).slice(0, 80) + "), so the song could not be checked. You can still add it." }
+                tool.need = 1
+            }
+            pushPage()
+        })
         wv.channel.on("sdb:addsong", (p) => {
             p = p || {}
             const raw = clean(p.a)
@@ -2580,7 +2652,10 @@ function init() {
             const link = clean(p.l)
             if (!id) return toolSay("add", "Paste the AniList link of the anime, or its number.")
             if (!title) return toolSay("add", "Write the song title.")
+            if (!clean(p.r)) return toolSay("add", "Write the artist. It is needed.")
             if (link && !/^https?:\/\/\S+$/i.test(link)) return toolSay("add", "The video link must start with http:// or https://")
+            if (!verifiedLinks[link] && !p.force) { tool.need = 1; return toolSay("add", "This song is not verified yet. Press \"Search YouTube for this song\" and pick a result with a tick, or press \"Add anyway\".") }
+            tool.need = 0
             const d = dbRead()
             if (!d.anime[String(id)]) {
                 const media = mediaFor(id)

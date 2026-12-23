@@ -8,10 +8,11 @@
 <body>
 <header>
   <span class="brand">Seanime Songs</span>
-  <span class="hbtns"><button id="listenBtn" title="Listen to the song playing in this tab">What song is this?</button> <button id="gear" title="Settings">Settings</button></span>
+  <span class="hbtns"><button id="addBtn" title="Add a song of this anime by hand">Add a song</button> <button id="listenBtn" title="Listen to the song playing in this tab">What song is this?</button> <button id="gear" title="Settings">Settings</button></span>
 </header>
-<div id="perm" class="perm" hidden><span>Firefox needs your permission to read AniList, MyAnimeList, AnisongDB and the community database.</span> <button id="permBtn">Allow</button></div>
+<div id="perm" class="perm" hidden><span>Firefox needs your permission to read AniList, MyAnimeList, AnisongDB, YouTube and the community database.</span> <button id="permBtn">Allow</button></div>
 <main id="songsView">
+  <section id="add" class="listen" hidden></section>
   <section id="listen" class="listen" hidden></section>
   <section class="anime">
     <div class="lbl">Anime</div>

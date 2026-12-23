@@ -1,7 +1,7 @@
 {
     "id": "find-op-and-end",
     "name": "Find Anime Songs",
-    "version": "2.18.0",
+    "version": "2.19.0",
     "manifestURI": "https://raw.githubusercontent.com/Naluks/seanime-find-op-and-ending/main/find-op-and-end.json",
     "language": "javascript",
     "type": "plugin",

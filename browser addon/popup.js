@@ -1,7 +1,7 @@
 import {
     getSettings, setSettings, DEFAULTS, fromUrl, titleFromPage, animeById, searchAnime, lookup, getSongs, shown, viewPrefs, setPref,
     songLink, songCount, songKey, titleOf, displayTitle, cleanSong, epsText, reportSong, sendMine, SITE_NAME, remember, whoAmI, load, save,
-    episodeFromText, inRanges, clock, skipTimes,
+    episodeFromText, inRanges, clock, skipTimes, manualSongs, addManual, epRanges, findOnYoutube,
 } from "./lib.js"
 import { recordTab, recognize, findAnime, searchSongs } from "./listen.js"
 const chrome = globalThis.browser || globalThis.chrome // Firefox calls it "browser" (promises); Chrome and Brave use "chrome"
@@ -116,6 +116,7 @@ async function search(text) {
 // ------------------------------------------------------------ the song lists
 async function reshow() {
     state.pv = (await viewPrefs())[state.media.id] || {}
+    state.manual = await manualSongs(state.media.id)
 }
 function songCard(t, kind) {
     const anime = titleOf(state.media)
@@ -140,7 +141,7 @@ function renderLists() {
     if (state.media) head.appendChild(h("a", { href: "https://anilist.co/anime/" + state.media.id, target: "_blank", rel: "noopener", title: "Open on AniList", text: nameOf(state.media) }))
     if (!state.media || !state.data) return
     const pv = state.pv || {}
-    const v = shown(state.data, pv, { edSame: state.settings.hideEdSame })
+    const v = shown(state.data, pv, { edSame: state.settings.hideEdSame, manual: state.manual })
     ;[["op", "Opening"], ["ed", "Ending"]].forEach((p) => {
         const col = h("div", { class: "col" }, [h("h3", { text: p[1] + " (" + v[p[0]].length + ")" })])
         if (!v[p[0]].length) col.appendChild(h("div", { class: "empty", text: "None listed." }))
@@ -165,7 +166,7 @@ function renderEpisode(v) {
     bar.hidden = !state.media
     info.textContent = ""
     if (!state.media || !(state.episode > 0)) return
-    if (!v) v = shown(state.data, state.pv || {}, { edSame: state.settings.hideEdSame })
+    if (!v) v = shown(state.data, state.pv || {}, { edSame: state.settings.hideEdSame, manual: state.manual })
     const all = [].concat(v.op, v.ed)
     const now = all.filter((t) => inRanges(t, state.episode))
     const parts = []
@@ -232,6 +233,89 @@ async function report(t) {
         setStatus("Reported \"" + t.title + "\" and hidden it for you.")
     }
     catch (e) { setStatus("Could not report: " + e.message, true) }
+}
+
+// ------------------------------------------------------------ add a song by hand
+let adding = false
+const addForm = { found: null, need: false, verified: {}, msg: "", n: 0 }
+function renderAdd() {
+    const box = $("add")
+    box.textContent = ""
+    box.hidden = !adding
+    if (!adding) return
+    box.appendChild(h("h3", { text: "Add a song by hand" }))
+    if (!state.media) { box.appendChild(h("div", { class: "empty", text: "Open an anime page or search an anime first, then add its song here." })); return }
+    box.appendChild(h("div", { class: "dim", text: "For " + nameOf(state.media) + ". Type the song and the artist, search, and pick the video: the ones with a tick have the song title and the artist in their title (or the artist as the channel)." }))
+    const kind = h("select", { id: "ad-k" }, [h("option", { value: "op", text: "Opening" }), h("option", { value: "ed", text: "Ending" })])
+    const title = h("input", { id: "ad-t", type: "text", placeholder: "Song title" })
+    const artist = h("input", { id: "ad-r", type: "text", placeholder: "Artist (required)" })
+    const link = h("input", { id: "ad-l", type: "text", placeholder: "YouTube link (filled in when you pick a result)" })
+    const eps = h("input", { id: "ad-e", type: "text", placeholder: "Episodes it plays in, like 1-12 or 4,6,8 (optional)" })
+    const res = h("div", { id: "ad-res", class: "dim" })
+    const msg = h("div", { id: "ad-msg", class: "dim", text: addForm.msg })
+    const force = h("button", { type: "button", id: "ad-force", text: "Add anyway (could not verify it)" })
+    force.hidden = !addForm.need
+    const drawResults = () => {
+        res.textContent = ""
+        const f = addForm.found
+        if (!f) return
+        if (f.state === "busy") { res.textContent = "Searching YouTube..."; return }
+        res.appendChild(h("div", { text: f.note }))
+        f.items.forEach((it) => {
+            const r = h("input", { type: "radio", name: "adr", onchange: () => { link.value = it.url } })
+            res.appendChild(h("label", { class: "rs" }, [r, (it.ok ? "\u2713 " : "\u00b7 ") + it.title + " \u2014 " + it.channel + (it.ok ? "" : " (does not match)")]))
+        })
+    }
+    const say = (t, bad) => { addForm.msg = t; msg.textContent = t; msg.className = bad ? "err" : "dim" }
+    const find = async () => {
+        const song = title.value.trim(), who = artist.value.trim()
+        if (!song) return say("Write the song title first.", true)
+        if (!who) return say("Write the artist first.", true)
+        const n = ++addForm.n
+        addForm.found = { state: "busy", items: [], note: "" }; addForm.need = false; force.hidden = true; say(""); drawResults()
+        try {
+            const items = await findOnYoutube(song, who)
+            if (n !== addForm.n) return
+            const good = items.filter((x) => x.ok)
+            good.forEach((x) => { addForm.verified[x.url] = 1 })
+            if (!items.length) { addForm.found = { state: "done", items: [], note: "YouTube gave no results we could read, so the song could not be checked. You can still add it." }; addForm.need = true }
+            else {
+                addForm.found = { state: "done", items: items, note: good.length ? "Pick the video of the song:" : "No video has both the song and the artist in its title (or the artist as channel), so the song could not be verified. You can still pick a video or add it anyway:" }
+                addForm.need = !good.length
+            }
+        }
+        catch (e) {
+            if (n !== addForm.n) return
+            addForm.found = { state: "done", items: [], note: "Could not search YouTube (" + String(e && e.message || e).slice(0, 80) + "), so the song could not be checked. You can still add it." }
+            addForm.need = true
+        }
+        force.hidden = !addForm.need
+        drawResults()
+    }
+    const add = async (forced) => {
+        const song = title.value.trim(), who = artist.value.trim(), url = link.value.trim()
+        if (!song) return say("Write the song title.", true)
+        if (!who) return say("Write the artist. It is needed.", true)
+        if (url && !/^https?:\/\/\S+$/i.test(url)) return say("The video link must start with http:// or https://", true)
+        if (!addForm.verified[url] && !forced) { addForm.need = true; force.hidden = false; return say("This song is not verified yet. Press \"Search YouTube for this song\" and pick a result with a tick, or press \"Add anyway\".", true) }
+        const k = kind.value
+        let added = false
+        try { added = await addManual(state.media, k, { title: song, artist: who, link: url, ranges: epRanges(eps.value) }) }
+        catch (e) { return say("Could not save the song: " + e.message, true) }
+        if (!added) return say("That song is already in the " + (k === "op" ? "openings" : "endings") + " of " + nameOf(state.media) + ".", true)
+        let sent = ""
+        if (state.settings.autoSend) {
+            try { sent = await sendMine(state.media, state.data || { op: [], ed: [], bySite: {}, from: "none" }, state.settings) } catch (e) { sent = "could not send: " + e.message }
+        }
+        addForm.found = null; addForm.need = false; addForm.verified = {}
+        await reshow(); renderLists()
+        say("Added \"" + song + "\" to " + nameOf(state.media) + (sent === "sent" ? " and sent to the community database." : state.settings.autoSend ? ". (" + sent + ")" : ". Turn on sending in Settings to share it."))
+        title.value = ""; artist.value = ""; link.value = ""; eps.value = ""; res.textContent = ""; force.hidden = true
+    }
+    const find2 = h("button", { type: "button", text: "Search YouTube for this song", onclick: find })
+    force.addEventListener("click", () => add(true))
+    box.appendChild(h("div", { class: "frm" }, [kind, title, artist, find2, res, link, eps, h("div", {}, [h("button", { type: "button", text: "Add the song", onclick: () => add(false) }), " ", force]), msg]))
+    drawResults()
 }
 
 // ------------------------------------------------------------ what song is this?
@@ -410,7 +494,8 @@ async function start() {
         $("q").placeholder = mode.value === "anime" ? "Name in Japanese, English or short (TenSura)" : mode.value === "song" ? "Song name" : mode.value === "artist" ? "Artist name" : "Song or artist name"
     })
     mode.dispatchEvent(new Event("change"))
-    $("listenBtn").addEventListener("click", () => { if (inSettings) toggleSettings(); listen() })
+    $("listenBtn").addEventListener("click", () => { adding = false; renderAdd(); if (inSettings) toggleSettings(); listen() })
+    $("addBtn").addEventListener("click", () => { if (inSettings) toggleSettings(); adding = !adding; if (adding) $("listen").hidden = true; renderAdd() })
     $("searchForm").addEventListener("submit", (e) => { e.preventDefault(); const q = $("q").value.trim(); if (q) search(q) })
     let tab = null
     try { tab = (await chrome.tabs.query({ active: true, currentWindow: true }))[0] } catch (e) {}
